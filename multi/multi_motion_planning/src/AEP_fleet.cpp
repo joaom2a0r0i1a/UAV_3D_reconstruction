@@ -395,7 +395,7 @@ void AEP_fleet::localPlanner() {
 
     if (best_node) {
         next_best_node = best_node;
-        RRTStar.backtrackPathAEP(best_node, best_branch);
+        RRTStar.copyBranchTo(best_node, best_branch);
         visualize_path(best_node, ns);
     }
 

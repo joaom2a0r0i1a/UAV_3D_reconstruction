@@ -32,10 +32,10 @@ Cached::Cached(ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     ros::SubscribeOptions tree_node_ops = ros::SubscribeOptions::create<cache_nodes::Node>(
         "tree_node_in", 10, boost::bind(&Cached::callbackGain, this, _1), ros::VoidConstPtr(), &fast_queue_);
     sub_gain = nh_private_.subscribe(tree_node_ops);
-    sub_uav_state = nh_private_.subscribe("uav_state_in", 10, &Cached::callbackUavState, this);
+    sub_uav_state_sim = nh_private_.subscribe("uav_state_in", 10, &Cached::callbackUavState, this);
 
-    sub_local_pose = nh_private_.subscribe("local_pose_in", 10, &Cached::callbackLocalPose, this);
-    sub_offset = nh_private_.subscribe("offset_in", 1, &Cached::callbackOffset, this);
+    sub_local_pose_rw = nh_private_.subscribe("local_pose_in", 10, &Cached::callbackLocalPose, this);
+    sub_offset_rw = nh_private_.subscribe("offset_in", 1, &Cached::callbackOffset, this);
 
     tsdf_map_ = voxblox_server_.getTsdfMapPtr();
     esdf_map_ = voxblox_server_.getEsdfMapPtr();

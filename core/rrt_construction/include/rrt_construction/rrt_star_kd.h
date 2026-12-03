@@ -118,7 +118,7 @@ class rrt_star {
 
     void backtrackPathNode(Node* node, std::vector<Eigen::Vector4d>& path, Node*& nextBestNode);
 
-    void backtrackPathAEP(Node* node, std::vector<std::unique_ptr<Node>>& path);
+    void copyBranchTo(Node* node, std::vector<std::unique_ptr<Node>>& path);
 
     static void sortByDepth(std::vector<Node*>& nodes);
 

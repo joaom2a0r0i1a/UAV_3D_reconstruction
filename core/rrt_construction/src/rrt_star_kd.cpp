@@ -157,7 +157,7 @@ void rrt_star::backtrackPathNode(Node* node, std::vector<Eigen::Vector4d>& path,
     std::reverse(path.begin(), path.end());
 }
 
-void rrt_star::backtrackPathAEP(Node* node, std::vector<std::unique_ptr<Node>>& path) {
+void rrt_star::copyBranchTo(Node* node, std::vector<std::unique_ptr<Node>>& path) {
     std::vector<Node*> chain;
     for (Node* currentNode = node; currentNode; currentNode = currentNode->parent) {
         chain.push_back(currentNode);

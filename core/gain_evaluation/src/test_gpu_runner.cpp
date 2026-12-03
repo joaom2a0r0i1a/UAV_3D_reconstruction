@@ -454,7 +454,7 @@ static void run_batchcheck() {
         incr[nd] = nd->gain;
     }
 
-    ev.computeMarginalGains(nodes, true, false);
+    ev.computeMarginalGainsReference(nodes, true, false);
     double maxd = 0.0;
     int worst = -1;
     for (size_t i = 0; i < nodes.size(); ++i) {

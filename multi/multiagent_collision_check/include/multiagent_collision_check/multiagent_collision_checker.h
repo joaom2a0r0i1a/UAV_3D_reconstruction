@@ -34,8 +34,8 @@ double clampFraction(const double fraction);
 Eigen::Vector3d closestPointOnSegment(const Eigen::Vector3d& point, const Eigen::Vector3d& segment_start,
                                       const Eigen::Vector3d& segment_end);
 
-double closestDistanceBetweenLines(const Eigen::Vector3d& start1, const Eigen::Vector3d& end1,
-                                   const Eigen::Vector3d& start2, const Eigen::Vector3d& end2);
+double closestDistanceBetweenSegments(const Eigen::Vector3d& start1, const Eigen::Vector3d& end1,
+                                      const Eigen::Vector3d& start2, const Eigen::Vector3d& end2);
 }
 
 #endif  // MULTIAGENT_COLLISION_CHECKER_H

@@ -290,7 +290,7 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
     }
 
     auto eval = [&](bool marginal, const std::string& compute) {
-        GainEvaluator::GainConfig cfg{marginal, optimize_yaw, compute, false, /*track_absolute=*/false};
+        GainEvaluator::GainConfig cfg{marginal, optimize_yaw, compute, false, /*also_track_absolute=*/false};
         float m0 = 0.0f, m1 = 0.0f;
         seg.evaluateGains(nodes, flat_map, cfg, m0, m1);
     };
@@ -315,7 +315,7 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
     }
 
     // GPU single-parent
-    seg.computeMarginalGains(nodes, optimize_yaw, /*one_parent_only=*/true);
+    seg.computeMarginalGainsReference(nodes, optimize_yaw, /*one_parent_only=*/true);
     std::vector<double> g_g1p_gpu(n);
     for (size_t i = 0; i < n; ++i) {
         g_g1p_gpu[i] = nodes[i]->gain;
@@ -399,7 +399,7 @@ void benchmarkTiming(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nod
 
     float last_marg_ms = 0.0f, last_abs_ms = 0.0f;
     auto time_eval = [&](bool marginal, const std::string& compute, bool split) {
-        GainEvaluator::GainConfig cfg{marginal, optimize_yaw, compute, split, /*track_absolute=*/false};
+        GainEvaluator::GainConfig cfg{marginal, optimize_yaw, compute, split, /*also_track_absolute=*/false};
         auto t0 = std::chrono::high_resolution_clock::now();
         seg.evaluateGains(nodes, flat_map, cfg, last_marg_ms, last_abs_ms);
         return std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - t0).count();

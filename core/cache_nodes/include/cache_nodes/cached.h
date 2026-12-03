@@ -74,10 +74,10 @@ class Cached {
     ros::ServiceServer ss_best_node;
     ros::Subscriber sub_gain;
 
-    ros::Subscriber sub_uav_state;
+    ros::Subscriber sub_uav_state_sim;
 
-    ros::Subscriber sub_local_pose;
-    ros::Subscriber sub_offset;
+    ros::Subscriber sub_local_pose_rw;
+    ros::Subscriber sub_offset_rw;
 
     ros::Timer reevaluate_timer;
 

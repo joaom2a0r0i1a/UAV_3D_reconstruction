@@ -71,7 +71,7 @@ class Cached_fleet {
 
     ros::ServiceServer ss_best_node;
     ros::Subscriber sub_gain;
-    std::vector<ros::Subscriber> sub_uav_states;
+    std::vector<ros::Subscriber> sub_uav_states_sim;
     ros::Timer reevaluate_timer;
 
     double g_zero;

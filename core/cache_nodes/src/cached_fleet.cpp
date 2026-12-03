@@ -28,7 +28,7 @@ Cached_fleet::Cached_fleet(ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
         std::string topic = uav_id + "_state_in";
         ros::Subscriber sub = nh_private_.subscribe<mrs_msgs::UavState>(topic, 10,
                                                                         boost::bind(&Cached_fleet::callbackUavState, this, _1, uav_id));
-        sub_uav_states.push_back(sub);
+        sub_uav_states_sim.push_back(sub);
     }
 
     tsdf_map_ = voxblox_server_.getTsdfMapPtr();

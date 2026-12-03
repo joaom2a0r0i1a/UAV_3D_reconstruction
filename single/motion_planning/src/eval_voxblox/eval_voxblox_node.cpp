@@ -285,8 +285,8 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
             p_target_dir_ + "/meshes/" + map_name + "color.ply", *mesh_layer);
     }
 
-    uint64_t total_evaluated_voxels = 0;
-    uint64_t unknown_voxels = 0;
+    uint64_t gt_point_queries = 0;
+    uint64_t unknown_gt_points = 0;
     uint64_t outside_truncation_voxels = 0;
     const float min_weight = 0.1;
     const bool interpolate = true;
@@ -307,9 +307,9 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
 
             if (!interpolator->getNearestDistanceAndWeight(point, &distance,
                                                            &weight)) {
-                unknown_voxels++;
+                unknown_gt_points++;
             } else if (weight <= min_weight) {
-                unknown_voxels++;
+                unknown_gt_points++;
             } else {
                 interpolator->getDistance(point, &distance, interpolate);
                 if (std::abs(distance) > truncation_distance) {
@@ -317,7 +317,7 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
                 }
                 abserror.push_back(std::abs(distance));
             }
-            total_evaluated_voxels++;
+            gt_point_queries++;
         }
     }
 
@@ -420,24 +420,24 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
         mean += abserror[i];
         rmse += std::pow(abserror[i], 2);
     }
-    if (total_evaluated_voxels - unknown_voxels > 0) {
-        mean = mean / (total_evaluated_voxels - unknown_voxels);
-        rmse = rmse / (total_evaluated_voxels - unknown_voxels);
+    if (gt_point_queries - unknown_gt_points > 0) {
+        mean = mean / (gt_point_queries - unknown_gt_points);
+        rmse = rmse / (gt_point_queries - unknown_gt_points);
         rmse = std::sqrt(rmse);
     }
     double stddev = 0.0;
     for (int i = 0; i < abserror.size(); ++i) {
         stddev += std::pow(abserror[i] - mean, 2.0);
     }
-    if (total_evaluated_voxels - unknown_voxels > 1) {
-        stddev = sqrt(stddev / (total_evaluated_voxels - unknown_voxels - 1.0));
+    if (gt_point_queries - unknown_gt_points > 1) {
+        stddev = sqrt(stddev / (gt_point_queries - unknown_gt_points - 1.0));
     }
     double outside = 0.0;
     double unknown = 0.0;
-    if (total_evaluated_voxels > 0) {
+    if (gt_point_queries > 0) {
         outside =
-            static_cast<double>(outside_truncation_voxels) / total_evaluated_voxels;
-        unknown = static_cast<double>(unknown_voxels) / total_evaluated_voxels;
+            static_cast<double>(outside_truncation_voxels) / gt_point_queries;
+        unknown = static_cast<double>(unknown_gt_points) / gt_point_queries;
     }
 
     result << mean << "," << stddev << "," << rmse << "," << unknown << ","

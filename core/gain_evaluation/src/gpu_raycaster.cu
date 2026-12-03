@@ -8,7 +8,7 @@
 #include <gain_evaluation/gpu_raycast_math.cuh>
 #include <gain_evaluation/gpu_raycast_launch.h>
 
-#define SPLIT_CHUNK 128
+#define SPLIT_CHUNK_CANDIDATES 128
 
 static void set_angular_resolution(KernelParams& params, float voxel_size, float gain_range) {
     int bins = (int)floorf(180.0f * (gain_range / 5.0f) * (0.2f / voxel_size) + 1e-3f);
@@ -16,27 +16,27 @@ static void set_angular_resolution(KernelParams& params, float voxel_size, float
     if (bins > THETA_BINS_MAX) bins = THETA_BINS_MAX;
 
     params.theta_bins = bins;
-    params.dtheta = 2.0f * CUDART_PI_F / bins;
-    params.dphi = 2.0f * CUDART_PI_F / bins;
+    params.dtheta_rad = 2.0f * CUDART_PI_F / bins;
+    params.dphi_rad = 2.0f * CUDART_PI_F / bins;
 }
 
 static KernelParams make_kernel_params(float voxel_size, float gain_range,
                                        float fov_y, float fov_p, float pitch) {
     KernelParams params;
-    params.voxel_size   = voxel_size;
-    params.gain_range   = gain_range;
+    params.voxel_size_m   = voxel_size;
+    params.gain_range_m   = gain_range;
     params.fov_y_rad    = fov_y;
     params.fov_p_rad    = fov_p;
-    params.camera_pitch = pitch;
+    params.camera_pitch_rad = pitch;
 
     set_angular_resolution(params, voxel_size, gain_range);
 
-    float phi_center = (CUDART_PI_F * 0.5f) + params.camera_pitch;
-    params.phi_start = phi_center - (params.fov_p_rad * 0.5f);
-    params.phi_end   = phi_center + (params.fov_p_rad * 0.5f);
+    float phi_center = (CUDART_PI_F * 0.5f) + params.camera_pitch_rad;
+    params.phi_start_rad = phi_center - (params.fov_p_rad * 0.5f);
+    params.phi_end_rad   = phi_center + (params.fov_p_rad * 0.5f);
 
-    params.rows_in_fov    = angular_bins(params.fov_p_rad, params.dphi);
-    params.sectors_in_fov = angular_bins(params.fov_y_rad, params.dtheta);
+    params.rows_in_fov    = angular_bins(params.fov_p_rad, params.dphi_rad);
+    params.yaw_window_bins = angular_bins(params.fov_y_rad, params.dtheta_rad);
     return params;
 }
 
@@ -58,12 +58,12 @@ __device__ inline void pick_yaw_window(const float* s_yaw_gains, const KernelPar
     if (fixed_yaw) {
         float c = fixed_yaw[candidate];
         *out_center = c;
-        *out_gain   = gpuray::window_gain_at_yaw(s_yaw_gains, params.theta_bins, params.sectors_in_fov,
-                                               params.dtheta, params.fov_y_rad, c);
+        *out_gain   = gpuray::window_gain_at_yaw(s_yaw_gains, params.theta_bins, params.yaw_window_bins,
+                                               params.dtheta_rad, params.fov_y_rad, c);
     } else {
         float mg;
-        int best   = gpuray::best_yaw_start_index(s_yaw_gains, params.theta_bins, params.sectors_in_fov, &mg);
-        *out_center = gpuray::yaw_window_center_angle(best, params.dtheta, params.fov_y_rad);
+        int best   = gpuray::best_yaw_start_index(s_yaw_gains, params.theta_bins, params.yaw_window_bins, &mg);
+        *out_center = gpuray::yaw_window_center_angle(best, params.dtheta_rad, params.fov_y_rad);
         *out_gain   = mg;
     }
 }
@@ -85,8 +85,8 @@ __global__ void evaluate_gain_kernel(MapContext m, const float3* __restrict__ po
     for (int idx = threadIdx.x; idx < rays_per_candidate; idx += blockDim.x) {
         int theta_idx = idx % params.theta_bins;
         int phi_idx   = idx / params.theta_bins;
-        float theta = -CUDART_PI_F + theta_idx * params.dtheta;
-        float phi   = params.phi_start + phi_idx * params.dphi;
+        float theta = -CUDART_PI_F + theta_idx * params.dtheta_rad;
+        float phi   = params.phi_start_rad + phi_idx * params.dphi_rad;
         float sin_phi = sinf(phi);
         float3 dir = gpuray::spherical_ray_dir(theta, phi);
 
@@ -120,8 +120,8 @@ __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* _
     for (int idx = threadIdx.x; idx < rays_per_candidate; idx += blockDim.x) {
         int theta_idx = idx % params.theta_bins;
         int phi_idx   = idx / params.theta_bins;
-        float theta = -CUDART_PI_F + theta_idx * params.dtheta;
-        float phi   = params.phi_start + phi_idx * params.dphi;
+        float theta = -CUDART_PI_F + theta_idx * params.dtheta_rad;
+        float phi   = params.phi_start_rad + phi_idx * params.dphi_rad;
         float sin_phi = sinf(phi);
         float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
         float3 cam_pos = positions[candidate];
@@ -136,8 +136,8 @@ __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* _
 
         float2 skip_vox[MAX_SEGS];
         for (int i = 0; i < skip_count; ++i) {
-            skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size,
-                                      skip_m[i].y / params.voxel_size);
+            skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size_m,
+                                      skip_m[i].y / params.voxel_size_m);
         }
 
         float final_depth;
@@ -145,7 +145,7 @@ __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* _
         SkipSet skips = {skip_vox, skip_count};
         float ray_gain = march_marginal_gain_traverse(m, mray, skips, params, &final_depth);
 
-        out.depth_all[candidate * rays_per_candidate + idx] = final_depth;
+        out.depth_scratch[candidate * rays_per_candidate + idx] = final_depth;
         if (ray_gain > 0.0f) atomicAdd(&s_yaw_gains[theta_idx], ray_gain);
     }
     __syncthreads();
@@ -183,8 +183,8 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
     for (int idx = threadIdx.x; idx < rays_per_candidate; idx += blockDim.x) {
         int theta_idx = idx % params.theta_bins;
         int phi_idx   = idx / params.theta_bins;
-        float theta = -CUDART_PI_F + theta_idx * params.dtheta;
-        float phi   = params.phi_start + phi_idx * params.dphi;
+        float theta = -CUDART_PI_F + theta_idx * params.dtheta_rad;
+        float phi   = params.phi_start_rad + phi_idx * params.dphi_rad;
         float sin_phi = sinf(phi);
         float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
         float3 cam_pos = positions[candidate];
@@ -199,7 +199,7 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
 
         float2 skip_vox[MAX_SEGS];
         for (int i = 0; i < skip_count; ++i)
-            skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size, skip_m[i].y / params.voxel_size);
+            skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size_m, skip_m[i].y / params.voxel_size_m);
 
         float final_depth;
         MarchRay mray = {cam_pos, ray_dir, sin_phi};
@@ -240,8 +240,8 @@ __global__ void marginal_skips_stage(const float3* __restrict__ positions, Ances
         long ray_slot = (long)local * rays_per_candidate + idx;
         int theta_idx = idx % params.theta_bins;
         int phi_idx   = idx / params.theta_bins;
-        float phi   = params.phi_start + phi_idx * params.dphi;
-        float theta = -CUDART_PI_F + theta_idx * params.dtheta;
+        float phi   = params.phi_start_rad + phi_idx * params.dphi_rad;
+        float theta = -CUDART_PI_F + theta_idx * params.dtheta_rad;
         float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
 
         const int MAX_SEGS = 32;
@@ -255,8 +255,8 @@ __global__ void marginal_skips_stage(const float3* __restrict__ positions, Ances
         int n = min(skip_count, max_segs);
         float2* dst = skips_out + ray_slot * max_segs;
         for (int i = 0; i < n; ++i) {
-            dst[i] = make_float2(skip_m[i].x / params.voxel_size,
-                                 skip_m[i].y / params.voxel_size);
+            dst[i] = make_float2(skip_m[i].x / params.voxel_size_m,
+                                 skip_m[i].y / params.voxel_size_m);
         }
         counts_out[ray_slot] = n;
     }
@@ -280,8 +280,8 @@ __global__ void marginal_march_stage(MapContext m, const float3* __restrict__ po
     for (int idx = threadIdx.x; idx < rays_per_candidate; idx += blockDim.x) {
         int theta_idx = idx % params.theta_bins;
         int phi_idx   = idx / params.theta_bins;
-        float phi   = params.phi_start + phi_idx * params.dphi;
-        float theta = -CUDART_PI_F + theta_idx * params.dtheta;
+        float phi   = params.phi_start_rad + phi_idx * params.dphi_rad;
+        float theta = -CUDART_PI_F + theta_idx * params.dtheta_rad;
         float sin_phi = sinf(phi);
         float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
 
@@ -459,7 +459,7 @@ static void teardown_multi_ancestor_marginal(
     cudaFree(d_cand_pos);
     cudaFree(out.gain);
     cudaFree(out.yaw);
-    cudaFree(out.depth_all);
+    cudaFree(out.depth_scratch);
     cudaFree(out.depth);
     cudaFree(const_cast<float3*>(ancestors.positions));
     cudaFree(const_cast<float3*>(ancestors.R_rows));
@@ -622,7 +622,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     AncestorBatchDev ab = setup_batch(map, cands, anc, params, cam, &m, &mem, &res, fixed_yaws, d_pool, out_slot);
 
     const int max_segs = 32;
-    const int chunk = min(mem.nc, SPLIT_CHUNK);
+    const int chunk = min(mem.nc, SPLIT_CHUNK_CANDIDATES);
     size_t nslots = (size_t)chunk * mem.rays;
     float2* d_skips;
     int* d_counts;

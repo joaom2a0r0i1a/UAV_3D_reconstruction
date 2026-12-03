@@ -387,7 +387,7 @@ void AEP::localPlannerGPU() {
 
     if (best_node) {
         next_best_node = best_node;
-        RRTStar.backtrackPathAEP(best_node, best_branch);
+        RRTStar.copyBranchTo(best_node, best_branch);
         visualize_path(best_node, ns);
     }
 
@@ -405,7 +405,7 @@ void AEP::localPlannerGPU() {
 }
 
 void AEP::evaluateGains(const std::vector<rrt_star::Node*>& nodes) {
-    GainEvaluator::GainConfig cfg{marginal_gain, /*optimize_yaw=*/true, eval_compute, marginal_split, /*track_absolute=*/true};
+    GainEvaluator::GainConfig cfg{marginal_gain, /*optimize_yaw=*/true, eval_compute, marginal_split, /*also_track_absolute=*/true};
     float marg_ms = 0.0f, abs_ms = 0.0f;
     segment_evaluator.evaluateGains(nodes, flat_map_, cfg, marg_ms, abs_ms);
     bench_kernel_ms_ = marg_ms;

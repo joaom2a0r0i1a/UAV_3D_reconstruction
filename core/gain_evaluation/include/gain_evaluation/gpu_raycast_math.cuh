@@ -15,21 +15,21 @@
 #define MAX_THREADS_PER_BLOCK 512
 
 struct KernelParams {
-    float voxel_size;
-    float gain_range;
+    float voxel_size_m;
+    float gain_range_m;
     float fov_y_rad;
     float fov_p_rad;
-    float camera_pitch;
+    float camera_pitch_rad;
 
-    float dtheta;
-    float dphi;
+    float dtheta_rad;
+    float dphi_rad;
 
-    float phi_start;
-    float phi_end;
+    float phi_start_rad;
+    float phi_end_rad;
 
     int   theta_bins;
     int   rows_in_fov;
-    int   sectors_in_fov;
+    int   yaw_window_bins;
 };
 
 namespace gpuray {
@@ -87,7 +87,7 @@ struct AncestorSet {
 struct GainResults {
     float*       gain;
     float*       yaw;
-    float*       depth_all;
+    float*       depth_scratch;
     float*       depth;
     const float* fixed_yaw;
 };
@@ -136,12 +136,12 @@ struct CameraPose {
 };
 
 struct SkipSet {
-    const float2* intervals;
+    const float2* intervals_vox;
     int           count;
 };
 
 struct SkipBuffer {
-    float2* intervals;
+    float2* intervals_m;
     int*    count;
     int     capacity;
     float*  status;
@@ -154,7 +154,7 @@ struct Rect2 {
 struct RayProjection {
     bool         valid;
     float3       O, D;
-    float        w_start, w_end;
+    float        inv_depth_start, inv_depth_end;
     float        t_visible_start, t_visible_end;
     gpuray::Dda2 dda;
 };
@@ -283,12 +283,12 @@ __device__ inline Dda2 dda2_init(float2 start, float2 end, int p_width, int p_he
 }
 
 __device__ inline int best_yaw_start_index(const float* s_yaw_gains, int theta_bins,
-                                           int sectors_in_fov, float* out_gain) {
+                                           int yaw_window_bins, float* out_gain) {
     float max_gain = 0.0f;
     int best_start_idx = 0;
     for (int i = 0; i < theta_bins; ++i) {
         float window_gain = 0.0f;
-        for (int k = 0; k < sectors_in_fov; ++k) {
+        for (int k = 0; k < yaw_window_bins; ++k) {
             window_gain += s_yaw_gains[(i + k) % theta_bins];
         }
         if (window_gain > max_gain) {
@@ -313,11 +313,11 @@ __device__ inline int window_start_bin_at_yaw(float yaw, float dtheta, float fov
     return start;
 }
 
-__device__ inline float window_gain_at_yaw(const float* s_yaw_gains, int theta_bins, int sectors_in_fov,
+__device__ inline float window_gain_at_yaw(const float* s_yaw_gains, int theta_bins, int yaw_window_bins,
                                            float dtheta, float fov_y_rad, float yaw) {
     int start = window_start_bin_at_yaw(yaw, dtheta, fov_y_rad, theta_bins);
     float g = 0.0f;
-    for (int k = 0; k < sectors_in_fov; ++k) g += s_yaw_gains[(start + k) % theta_bins];
+    for (int k = 0; k < yaw_window_bins; ++k) g += s_yaw_gains[(start + k) % theta_bins];
     return g;
 }
 
@@ -344,21 +344,21 @@ __device__ inline void insert_and_merge_interval(float2* intervals, int* count,
 
 }
 
-__device__ inline uint8_t voxel_value(const MapContext& m, int ix, int iy, int iz) {
+__device__ inline uint8_t voxel_value_or_free(const MapContext& m, int ix, int iy, int iz) {
     if (!gpuray::in_bounds(ix, iy, iz, m.dim)) return V_FREE;
     return m.map[gpuray::voxel_flat_index(ix, iy, iz, m.dim)];
 }
 
 __device__ inline float ray_segment_gain(float t_enter, float t_exit, float sin_phi,
                                          const KernelParams& p) {
-    float dr = (t_exit - t_enter) * p.voxel_size;
-    float r  = t_enter * p.voxel_size;
-    return gpuray::gain_volume_increment(r, dr) * p.dtheta * sin_phi * sinf(p.dphi * 0.5f);
+    float dr = (t_exit - t_enter) * p.voxel_size_m;
+    float r  = t_enter * p.voxel_size_m;
+    return gpuray::gain_volume_increment(r, dr) * p.dtheta_rad * sin_phi * sinf(p.dphi_rad * 0.5f);
 }
 
 __device__ inline float segment_factor_to_metres(const RayProjection& rp, float factor) {
     if (fabsf(rp.D.z) > 1e-3f) {
-        float w = rp.w_start + factor * (rp.w_end - rp.w_start);
+        float w = rp.inv_depth_start + factor * (rp.inv_depth_end - rp.inv_depth_start);
         return ((1.0f / w) - rp.O.z) / rp.D.z;
     }
     return rp.t_visible_start + factor * (rp.t_visible_end - rp.t_visible_start);
@@ -400,7 +400,7 @@ __device__ inline AncestorSet ancestors_for(const AncestorBatchDev& ab, int cand
     return s;
 }
 
-__device__ inline bool clip_line_2d(float2 a, float2 b, Rect2 box, float* s0, float* s1) {
+__device__ inline bool liang_barsky_clip(float2 a, float2 b, Rect2 box, float* s0, float* s1) {
     float dx = b.x - a.x;
     float dy = b.y - a.y;
     float p[4] = {-dx, dx, -dy, dy};
@@ -462,13 +462,13 @@ __device__ inline RayProjection project_ray_into_parent(const ParentFrame& paren
     float s_max = 1.0f;
     float eps = 1e-4f;
     Rect2 box = {eps, (float)parent.cam.p_width - eps, eps, (float)parent.cam.p_height - eps};
-    if (!clip_line_2d(px0, px1, box, &s_min, &s_max)) return rp;
+    if (!liang_barsky_clip(px0, px1, box, &s_min, &s_max)) return rp;
 
-    rp.w_start = inv_z0 + s_min * (inv_z1 - inv_z0);
-    rp.w_end   = inv_z0 + s_max * (inv_z1 - inv_z0);
+    rp.inv_depth_start = inv_z0 + s_min * (inv_z1 - inv_z0);
+    rp.inv_depth_end   = inv_z0 + s_max * (inv_z1 - inv_z0);
     if (fabsf(rp.D.z) > 1e-3f) {
-        rp.t_visible_start = ((1.0f / rp.w_start) - rp.O.z) / rp.D.z;
-        rp.t_visible_end   = ((1.0f / rp.w_end)   - rp.O.z) / rp.D.z;
+        rp.t_visible_start = ((1.0f / rp.inv_depth_start) - rp.O.z) / rp.D.z;
+        rp.t_visible_end   = ((1.0f / rp.inv_depth_end)   - rp.O.z) / rp.D.z;
     } else {
         rp.t_visible_start = t0 + s_min * (t1 - t0);
         rp.t_visible_end   = t0 + s_max * (t1 - t0);
@@ -484,7 +484,7 @@ __device__ inline RayProjection project_ray_into_parent(const ParentFrame& paren
 __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, const RayProjection& rp,
                                                  const KernelParams& params, SkipBuffer skips) {
     gpuray::Dda2 d = rp.dda;
-    float margin = 0.35f * params.voxel_size;
+    float margin = 0.35f * params.voxel_size_m;
     float current_t = 0.0f;
     float segment_start_t = 0.0f;
     bool is_building = false;
@@ -496,17 +496,17 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
         float t_exit = fminf((d.tMaxX < d.tMaxY) ? d.tMaxX : d.tMaxY, 1.0f);
 
         if (d.x >= 0 && d.x < parent.cam.p_width && d.y >= 0 && d.y < parent.cam.p_height) {
-            float z_exit = 1.0f / (rp.w_start + t_exit * (rp.w_end - rp.w_start));
+            float z_exit = 1.0f / (rp.inv_depth_start + t_exit * (rp.inv_depth_end - rp.inv_depth_start));
             float parent_z = parent.depth[d.y * parent.cam.p_width + d.x];
             if (parent_z >= 0.0f) {
                 in_known_space = (z_exit <= parent_z + margin);
                 if (!is_first_step && (is_building != in_known_space)) {
-                    float dw = rp.w_end - rp.w_start;
+                    float dw = rp.inv_depth_end - rp.inv_depth_start;
                     if (fabsf(dw) > 1e-6f) {
-                        t_exact = (1.0f / (parent_z + margin) - rp.w_start) / dw;
+                        t_exact = (1.0f / (parent_z + margin) - rp.inv_depth_start) / dw;
                         t_exact = fmaxf(current_t, fminf(t_exact, t_exit));
                     }
-                    if (parent_surface_is_real(parent.cam, d.x, d.y, parent_z, params.gain_range)) {
+                    if (parent_surface_is_real(parent.cam, d.x, d.y, parent_z, params.gain_range_m)) {
                         *skips.status = -1.0f;
                     }
                 }
@@ -524,7 +524,7 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
                 float a = segment_factor_to_metres(rp, segment_start_t);
                 float b = segment_factor_to_metres(rp, t_exact);
                 if (b > a + 1e-4f) {
-                    gpuray::insert_and_merge_interval(skips.intervals, skips.count, skips.capacity, a, b);
+                    gpuray::insert_and_merge_interval(skips.intervals_m,skips.count, skips.capacity, a, b);
                 }
             }
             is_building = false;
@@ -549,7 +549,7 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
         float a = segment_factor_to_metres(rp, segment_start_t);
         float b = segment_factor_to_metres(rp, 1.0f);
         if (b > a + 1e-4f) {
-            gpuray::insert_and_merge_interval(skips.intervals, skips.count, skips.capacity, a, b);
+            gpuray::insert_and_merge_interval(skips.intervals_m,skips.count, skips.capacity, a, b);
         }
     }
 }
@@ -560,19 +560,19 @@ __device__ inline void compute_multi_segment_skip_distance(const AncestorSet& an
     *skips.status = 1.0f;
     for (int a = 0; a < ancestors.num; ++a) {
         ParentFrame parent = ancestor_frame(ancestors, a);
-        RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range);
+        RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
         if (rp.valid) accumulate_skip_intervals(parent, rp, params, skips);
     }
 }
 
 __device__ inline float march_first_hit(const MapContext& m, float3 origin, float3 dir,
                                         const KernelParams& p) {
-    gpuray::Dda3 d = gpuray::dda3_init(gpuray::world_to_voxel(origin, m.origin, p.voxel_size), dir);
-    float max_t = p.gain_range / p.voxel_size;
-    float final_depth = p.gain_range;
+    gpuray::Dda3 d = gpuray::dda3_init(gpuray::world_to_voxel(origin, m.origin, p.voxel_size_m), dir);
+    float max_t = p.gain_range_m / p.voxel_size_m;
+    float final_depth = p.gain_range_m;
     for (int s = 0; s < gpuray::kMaxDdaSteps && d.t < max_t; ++s) {
-        if (voxel_value(m, d.ix, d.iy, d.iz) == V_OCCUPIED) {
-            final_depth = d.t * p.voxel_size;
+        if (voxel_value_or_free(m, d.ix, d.iy, d.iz) == V_OCCUPIED) {
+            final_depth = d.t * p.voxel_size_m;
             break;
         }
         gpuray::dda3_step(d);
@@ -582,14 +582,14 @@ __device__ inline float march_first_hit(const MapContext& m, float3 origin, floa
 
 __device__ inline float march_gain_basic(const MapContext& m, const MarchRay& ray,
                                          const KernelParams& p, float* out_depth) {
-    gpuray::Dda3 d = gpuray::dda3_init(gpuray::world_to_voxel(ray.origin, m.origin, p.voxel_size), ray.dir);
-    float max_t = p.gain_range / p.voxel_size;
+    gpuray::Dda3 d = gpuray::dda3_init(gpuray::world_to_voxel(ray.origin, m.origin, p.voxel_size_m), ray.dir);
+    float max_t = p.gain_range_m / p.voxel_size_m;
     float ray_gain = 0.0f;
-    *out_depth = p.gain_range;
+    *out_depth = p.gain_range_m;
     for (int s = 0; s < gpuray::kMaxDdaSteps && d.t < max_t; ++s) {
-        uint8_t val = voxel_value(m, d.ix, d.iy, d.iz);
+        uint8_t val = voxel_value_or_free(m, d.ix, d.iy, d.iz);
         if (val == V_OCCUPIED) {
-            *out_depth = d.t * p.voxel_size;
+            *out_depth = d.t * p.voxel_size_m;
             break;
         }
         if (val == V_UNKNOWN) {
@@ -604,28 +604,28 @@ __device__ inline float march_gain_basic(const MapContext& m, const MarchRay& ra
 __device__ inline float march_marginal_gain_traverse(const MapContext& m, const MarchRay& ray,
                                                      SkipSet skips, const KernelParams& p,
                                                      float* out_final_depth) {
-    gpuray::Dda3 d = gpuray::dda3_init(gpuray::world_to_voxel(ray.origin, m.origin, p.voxel_size), ray.dir);
-    float max_t = p.gain_range / p.voxel_size;
-    float final_depth = p.gain_range;
+    gpuray::Dda3 d = gpuray::dda3_init(gpuray::world_to_voxel(ray.origin, m.origin, p.voxel_size_m), ray.dir);
+    float max_t = p.gain_range_m / p.voxel_size_m;
+    float final_depth = p.gain_range_m;
     int current_skip_idx = 0;
     float ray_gain = 0.0f;
 
     for (int s = 0; s < gpuray::kMaxDdaSteps && d.t < max_t; ++s) {
-        while (current_skip_idx < skips.count && d.t >= skips.intervals[current_skip_idx].y) current_skip_idx++;
+        while (current_skip_idx < skips.count && d.t >= skips.intervals_vox[current_skip_idx].y) current_skip_idx++;
 
-        uint8_t val = voxel_value(m, d.ix, d.iy, d.iz);
+        uint8_t val = voxel_value_or_free(m, d.ix, d.iy, d.iz);
         if (val == V_OCCUPIED) {
-            final_depth = d.t * p.voxel_size;
+            final_depth = d.t * p.voxel_size_m;
             break;
         }
         if (val == V_UNKNOWN) {
             bool inside = (current_skip_idx < skips.count &&
-                           d.t >= skips.intervals[current_skip_idx].x &&
-                           d.t <  skips.intervals[current_skip_idx].y);
+                           d.t >= skips.intervals_vox[current_skip_idx].x &&
+                           d.t <  skips.intervals_vox[current_skip_idx].y);
             if (!inside) {
                 float t_exit = fminf(gpuray::dda3_t_exit(d), max_t);
-                if (current_skip_idx < skips.count && t_exit > skips.intervals[current_skip_idx].x) {
-                    t_exit = fminf(t_exit, skips.intervals[current_skip_idx].x);
+                if (current_skip_idx < skips.count && t_exit > skips.intervals_vox[current_skip_idx].x) {
+                    t_exit = fminf(t_exit, skips.intervals_vox[current_skip_idx].x);
                 }
                 if (t_exit > d.t) ray_gain += ray_segment_gain(d.t, t_exit, ray.sin_phi, p);
             }
@@ -639,7 +639,7 @@ __device__ inline float march_marginal_gain_traverse(const MapContext& m, const 
 __device__ inline void generate_depth_buffer(const MapContext& m, const gpuray::ParentCameraConfig& cam,
                                              CameraPose pose, const KernelParams& p, float* depth_out) {
     float cos_y = cosf(pose.yaw),         sin_y = sinf(pose.yaw);
-    float cos_p = cosf(p.camera_pitch),   sin_p = sinf(p.camera_pitch);
+    float cos_p = cosf(p.camera_pitch_rad),   sin_p = sinf(p.camera_pitch_rad);
     int buffer_rays = cam.p_width * cam.p_height;
 
     for (int idx = threadIdx.x; idx < buffer_rays; idx += blockDim.x) {

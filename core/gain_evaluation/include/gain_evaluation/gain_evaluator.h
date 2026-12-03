@@ -65,12 +65,12 @@ class GainEvaluator {
     void getVoxelCenter(Eigen::Vector3d* center, const Eigen::Vector3d& point);
 
     double getVoxelSize() const {
-        return dr_;
+        return voxel_size_;
     }
 
     int depthImagePixels() const {
-        int w = (int)std::ceil((2.0f * r_max_ * tanf(fov_y_rad_ * 0.5f)) / dr_);
-        int h = (int)std::ceil((2.0f * r_max_ * tanf(fov_p_rad_ * 0.5f)) / dr_);
+        int w = (int)std::ceil((2.0f * r_max_ * tanf(fov_y_rad_ * 0.5f)) / voxel_size_);
+        int h = (int)std::ceil((2.0f * r_max_ * tanf(fov_p_rad_ * 0.5f)) / voxel_size_);
         return w * h;
     }
 
@@ -102,12 +102,12 @@ class GainEvaluator {
 
     std::vector<std::pair<double, double>> computeGainBatchGPU(const std::vector<double>& pos_x, const std::vector<double>& pos_y, const std::vector<double>& pos_z, const std::vector<float>* fixed_yaws = nullptr, float* kernel_ms = nullptr);
 
-    void computeMarginalGains(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool one_parent_only = false);
+    void computeMarginalGainsReference(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool one_parent_only = false);
 
     void computeMarginalGainsBatched(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw,
                                      bool marginal_split, float& kernel_ms);
 
-    void fillAbsoluteGains(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map,
+    void fillUnsetAbsoluteGains(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map,
                            const std::string& eval_compute);
 
     struct GainConfig {
@@ -115,7 +115,7 @@ class GainEvaluator {
         bool        optimize_yaw;
         std::string eval_compute;
         bool        marginal_split;
-        bool        track_absolute;
+        bool        also_track_absolute;
     };
 
     void evaluateGains(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map,
@@ -159,16 +159,15 @@ class GainEvaluator {
 
     float min_x_, min_y_, min_z_, max_x_, max_y_, max_z_;
 
-    float base_min_x_, base_min_y_, base_min_z_, base_max_x_, base_max_y_, base_max_z_;
+    float unshifted_min_x_, unshifted_min_y_, unshifted_min_z_, unshifted_max_x_, unshifted_max_y_, unshifted_max_z_;
 
     float fov_y_rad_, fov_p_rad_;
     float r_max_;
-    float dr_ = 0.2f;
     float camera_pitch_;
 
     int yaw_samples_;
 
-    float voxel_size_;
+    float voxel_size_ = 0.2f;
     float voxel_size_inv_;
     int voxels_per_side_;
     float voxels_per_side_inv_;

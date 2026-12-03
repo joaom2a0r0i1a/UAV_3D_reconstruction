@@ -321,7 +321,7 @@ int main(int argc, char** argv) {
     cfg.optimize_yaw = true;
     cfg.eval_compute = "gpu";
     cfg.marginal_split = false;
-    cfg.track_absolute = true;
+    cfg.also_track_absolute = true;
     ROS_INFO("[video_export] evaluating gains (marginal + absolute)...");
     float marg_ms = 0.0f, abs_ms = 0.0f;
     ev.evaluateGains(nodes, flat, cfg, marg_ms, abs_ms);
@@ -334,7 +334,7 @@ int main(int argc, char** argv) {
 
     std::map<rrt_star::Node*, double> g_sp_db;
     {
-        ev.computeMarginalGains(nodes, false, true);
+        ev.computeMarginalGainsReference(nodes, false, true);
         for (rrt_star::Node* n : nodes) {
             g_sp_db[n] = n->gain;
         }
