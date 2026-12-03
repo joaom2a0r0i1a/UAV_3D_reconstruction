@@ -33,7 +33,7 @@ static KernelParams make_kernel_params(float voxel_size, float gain_range,
     params.phi_start_rad = phi_center - (params.fov_p_rad * 0.5f);
     params.phi_end_rad   = phi_center + (params.fov_p_rad * 0.5f);
 
-    params.rows_in_fov    = angular_bins(params.fov_p_rad, params.dphi_rad);
+    params.rows_in_fov     = angular_bins(params.fov_p_rad, params.dphi_rad);
     params.yaw_window_bins = angular_bins(params.fov_y_rad, params.dtheta_rad);
     return params;
 }

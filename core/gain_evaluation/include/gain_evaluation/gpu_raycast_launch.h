@@ -92,7 +92,7 @@ typedef struct {
     int          total;
     const float* pos;             ///< [3*total] x,y,z per ancestor
     const float* yaw;             ///< [total] yaw per ancestor
-    const float* R;              ///< [9*total] row-major rotation per ancestor
+    const float* R;               ///< [9*total] row-major rotation per ancestor
     const int*   depth_idx;       ///< [total] depth pool slot per ancestor
 } GpuAncestorBatch;
 
