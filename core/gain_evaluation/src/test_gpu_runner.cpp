@@ -471,7 +471,7 @@ static void run_batchcheck() {
         incr[nd] = nd->gain;
     }
 
-    ev.computeMarginalGainsReference(nodes, optimize_yaw, one_parent_only);
+    ev.computeMarginalGains(nodes, optimize_yaw, one_parent_only);
     double maxd = 0.0;
     int worst = -1;
     for (size_t i = 0; i < nodes.size(); ++i) {

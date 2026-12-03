@@ -508,7 +508,7 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
                 float a = segment_factor_to_metres(rp, segment_start_t);
                 float b = segment_factor_to_metres(rp, t_exact);
                 if (b > a + 1e-4f) {
-                    gpuray::insert_and_merge_interval(skips.intervals_m,skips.count, skips.capacity, a, b);
+                    gpuray::insert_and_merge_interval(skips.intervals_m, skips.count, skips.capacity, a, b);
                 }
             }
             is_building = false;
@@ -533,7 +533,7 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
         float a = segment_factor_to_metres(rp, segment_start_t);
         float b = segment_factor_to_metres(rp, 1.0f);
         if (b > a + 1e-4f) {
-            gpuray::insert_and_merge_interval(skips.intervals_m,skips.count, skips.capacity, a, b);
+            gpuray::insert_and_merge_interval(skips.intervals_m, skips.count, skips.capacity, a, b);
         }
     }
 }
@@ -621,7 +621,7 @@ __device__ inline float march_marginal_gain_traverse(const MapContext& m, const 
 
 __device__ inline void generate_depth_buffer(const MapContext& m, const gpuray::ParentCameraConfig& cam,
                                              CameraPose pose, const KernelParams& p, float* depth_out) {
-    float cos_y = cosf(pose.yaw),         sin_y = sinf(pose.yaw);
+    float cos_y = cosf(pose.yaw),             sin_y = sinf(pose.yaw);
     float cos_p = cosf(p.camera_pitch_rad),   sin_p = sinf(p.camera_pitch_rad);
     int buffer_rays = cam.p_width * cam.p_height;
 

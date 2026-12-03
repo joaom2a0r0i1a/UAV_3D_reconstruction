@@ -79,7 +79,7 @@ typedef struct {
 typedef struct {
     int    count;
     float* pos;    ///< [3*count] x,y,z per ancestor
-    float* R;     ///< [9*count] row-major rotation per ancestor
+    float* R;      ///< [9*count] row-major rotation per ancestor
     float* depth;  ///< [count*p_width*p_height] depth buffers, or null
 } GpuAncestors;
 

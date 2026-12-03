@@ -106,7 +106,7 @@ class GainEvaluator {
 
     std::vector<std::pair<double, double>> computeGainBatchGPU(const std::vector<double>& pos_x, const std::vector<double>& pos_y, const std::vector<double>& pos_z, const std::vector<float>* fixed_yaws = nullptr, float* kernel_ms = nullptr);
 
-    void computeMarginalGainsReference(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool one_parent_only = false);
+    void computeMarginalGains(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool one_parent_only = false);
 
     void computeMarginalGainsBatched(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw,
                                      bool marginal_split, float& kernel_ms);

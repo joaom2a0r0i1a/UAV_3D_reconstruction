@@ -334,7 +334,7 @@ int main(int argc, char** argv) {
     {
         const bool optimize_yaw = false;
         const bool one_parent_only = true;
-        ev.computeMarginalGainsReference(nodes, optimize_yaw, one_parent_only);
+        ev.computeMarginalGains(nodes, optimize_yaw, one_parent_only);
         for (rrt_star::Node* n : nodes) {
             g_sp_db[n] = n->gain;
         }

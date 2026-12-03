@@ -21,10 +21,10 @@ static void set_angular_resolution(KernelParams& params, float voxel_size, float
 static KernelParams make_kernel_params(float voxel_size, float gain_range,
                                        float fov_y, float fov_p, float pitch) {
     KernelParams params;
-    params.voxel_size_m   = voxel_size;
-    params.gain_range_m   = gain_range;
-    params.fov_y_rad    = fov_y;
-    params.fov_p_rad    = fov_p;
+    params.voxel_size_m     = voxel_size;
+    params.gain_range_m     = gain_range;
+    params.fov_y_rad        = fov_y;
+    params.fov_p_rad        = fov_p;
     params.camera_pitch_rad = pitch;
 
     set_angular_resolution(params, voxel_size, gain_range);

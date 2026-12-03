@@ -1108,7 +1108,7 @@ std::vector<std::pair<double, double>> GainEvaluator::computeGainBatchGPU(const 
     return results;
 }
 
-void GainEvaluator::computeMarginalGainsReference(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool one_parent_only) {
+void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool one_parent_only) {
     const int per = depthImagePixels();
 
     std::unordered_set<rrt_star::Node*> in_set;
@@ -1367,7 +1367,7 @@ std::pair<double, double> GainEvaluator::checkMarginalBatchedAgainstReference(co
     }
 
     const bool one_parent_only = false;
-    computeMarginalGainsReference(nodes, optimize_yaw, one_parent_only);
+    computeMarginalGains(nodes, optimize_yaw, one_parent_only);
     double max_diff = 0.0, max_dyaw = 0.0;
     yaw_flips = 0;
     for (size_t i = 0; i < nodes.size(); ++i) {

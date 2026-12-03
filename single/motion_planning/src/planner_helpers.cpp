@@ -319,7 +319,7 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
 
     // GPU single-parent
     const bool one_parent_only = true;
-    seg.computeMarginalGainsReference(nodes, optimize_yaw, one_parent_only);
+    seg.computeMarginalGains(nodes, optimize_yaw, one_parent_only);
     std::vector<double> g_g1p_gpu(n);
     for (size_t i = 0; i < n; ++i) {
         g_g1p_gpu[i] = nodes[i]->gain;
