@@ -69,6 +69,7 @@ struct ParentFrame {
 
 struct AncestorSet {
     const float3*              positions;
+    const float*               yaws;
     const float*               depth;
     const float3*              R_rows;
     int                        num;
@@ -87,6 +88,7 @@ struct GainResults {
 struct AncestorBatchDev {
     const int*                 offsets;
     const float3*              pos;
+    const float*               yaw;
     const float*               depth;
     const float3*              R;
     int                        per;
@@ -98,6 +100,7 @@ struct BatchDeviceMem {
     float3* d_cand;
     int*    d_off;
     float3* d_pos;
+    float*  d_yaw;
     float3* d_R;
     int*    d_depth_idx;
     float*  d_gain;
@@ -374,6 +377,7 @@ __device__ inline AncestorSet ancestors_for(const AncestorBatchDev& ab, int cand
     int base = ab.offsets[candidate];
     AncestorSet s;
     s.positions = ab.pos + base;
+    s.yaws      = ab.yaw + base;
     s.R_rows    = ab.R + (size_t)base * 3;
     s.num       = ab.offsets[candidate + 1] - base;
     s.cam       = ab.cam;

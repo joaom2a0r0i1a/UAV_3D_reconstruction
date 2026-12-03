@@ -105,7 +105,7 @@ static void synthesize(Batch& b, int nc, int max_depth, int D) {
 }
 
 static GpuAncestorBatch ancestor_batch(const Batch& b, int N, int total_N) {
-    return GpuAncestorBatch{N, b.offsets.data(), total_N, b.apos.data(),
+    return GpuAncestorBatch{N, b.offsets.data(), total_N, b.apos.data(), b.ayaw.data(),
                             b.aR.data(), b.depth_idx.data()};
 }
 
@@ -194,11 +194,12 @@ static void verify_against_reference(uint8_t* d_map, const Batch& b, int N) {
     printf("-------+-----+----------+----------+----------\n");
     for (int c = 0; c < N; ++c) {
         int base = b.offsets[c], cnt = b.offsets[c + 1] - base;
-        std::vector<float> pos(3 * cnt), R(9 * cnt), dep((size_t)cnt * per);
+        std::vector<float> pos(3 * cnt), yaw(cnt), R(9 * cnt), dep((size_t)cnt * per);
         for (int k = 0; k < cnt; ++k) {
             pos[3 * k + 0] = b.apos[3 * (base + k) + 0];
             pos[3 * k + 1] = b.apos[3 * (base + k) + 1];
             pos[3 * k + 2] = b.apos[3 * (base + k) + 2];
+            yaw[k] = b.ayaw[base + k];
             for (int j = 0; j < 9; ++j) {
                 R[9 * k + j] = b.aR[9 * (base + k) + j];
             }
@@ -208,7 +209,7 @@ static void verify_against_reference(uint8_t* d_map, const Batch& b, int N) {
             }
         }
         GpuVec3 cand = {b.cx[c], b.cy[c], b.cz[c]};
-        GpuAncestors ga = {cnt, pos.data(), R.data(), dep.data()};
+        GpuAncestors ga = {cnt, pos.data(), yaw.data(), R.data(), dep.data()};
         float g4 = 0, y4 = 0;
         GpuResult o4 = {&g4, &y4, nullptr};
         launch_marginal_gain(map, cand, ga, o4, cfg);

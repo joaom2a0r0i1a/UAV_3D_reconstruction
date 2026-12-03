@@ -1134,11 +1134,12 @@ void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nod
 
     for (const auto& level : levels) {
         for (rrt_star::Node* nd : level.second) {
-            std::vector<float> anc_pos, anc_R, anc_depth;
+            std::vector<float> anc_pos, anc_yaw, anc_R, anc_depth;
             for (rrt_star::Node* a = nd->parent; a != nullptr; a = a->parent) {
                 anc_pos.push_back((float)a->point.x());
                 anc_pos.push_back((float)a->point.y());
                 anc_pos.push_back((float)a->point.z());
+                anc_yaw.push_back((float)a->point[3]);
                 std::vector<float> R = parentCamRows((float)a->point[3]);
                 anc_R.insert(anc_R.end(), R.begin(), R.end());
                 if (!a->depth_buffer.empty()) {
@@ -1154,7 +1155,7 @@ void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nod
             std::vector<float> out_depth((size_t)per, (float)r_max_);
             float g = 0.0f, y = 0.0f;
             GpuVec3      cand      = {(float)nd->point.x(), (float)nd->point.y(), (float)nd->point.z()};
-            GpuAncestors ancestors = {(int)(anc_pos.size() / 3), anc_pos.data(), anc_R.data(), anc_depth.data()};
+            GpuAncestors ancestors = {(int)(anc_pos.size() / 3), anc_pos.data(), anc_yaw.data(), anc_R.data(), anc_depth.data()};
             GpuResult    out       = {&g, &y, out_depth.data()};
             if (optimize_yaw) {
                 launch_marginal_gain(gpuMap(), cand, ancestors, out, gpuSensor());
@@ -1207,7 +1208,7 @@ void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node
 
         std::vector<float> cand_x_f(n), cand_y_f(n), cand_z_f(n), fixed_yaws(n);
         std::vector<int>   anc_offsets(1, 0), depth_idx, out_slot(n);
-        std::vector<float> anc_pos, anc_R;
+        std::vector<float> anc_pos, anc_yaw, anc_R;
         for (size_t li = 0; li < n; ++li) {
             rrt_star::Node* nd = nodes[idxs[li]];
             cand_x_f[li] = (float)nd->point.x();
@@ -1220,6 +1221,7 @@ void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node
                 anc_pos.push_back((float)a->point.x());
                 anc_pos.push_back((float)a->point.y());
                 anc_pos.push_back((float)a->point.z());
+                anc_yaw.push_back((float)a->point[3]);
                 anc_R.insert(anc_R.end(), R_flat.begin(), R_flat.end());
                 depth_idx.push_back(a->depth_slot);
             }
@@ -1231,7 +1233,7 @@ void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node
         std::vector<float> gains(nc, 0.0f), yaws(nc, 0.0f);
         GpuCandidates cands = {cand_x_f.data(), cand_y_f.data(), cand_z_f.data(), nc};
         GpuAncestorBatch anc = {nc, anc_offsets.data(), total,
-                                anc_pos.data(), anc_R.data(), depth_idx.data()};
+                                anc_pos.data(), anc_yaw.data(), anc_R.data(), depth_idx.data()};
         GpuResult out = {gains.data(), yaws.data(), nullptr};
 
         float ms = 0.0f;
