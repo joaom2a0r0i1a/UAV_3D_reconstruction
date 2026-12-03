@@ -29,16 +29,13 @@ class kino_rrt_star {
         double cost1;
         double cost2;
 
-        // Constructors
         Trajectory();
         Trajectory(std::unique_ptr<Node> Node);
 
-        // Method to add a node to the trajectory
         void addNode(std::unique_ptr<Node> node) {
             TrajectoryPoints.push_back(std::move(node));
         }
 
-        // Deep Copy
         std::unique_ptr<Trajectory> clone() const;
 
         void clear() {
@@ -60,7 +57,6 @@ class kino_rrt_star {
 
         void clear();
 
-        // Add Trajectory to Tree
         inline Trajectory* addTrajectory(std::unique_ptr<Trajectory> newTrajectory, Trajectory* parentTrajectory) {
             if (parentTrajectory) {
                 newTrajectory->parent = parentTrajectory;
@@ -97,12 +93,11 @@ class kino_rrt_star {
         }
 
         template <class BBOX>
-        bool kdtree_get_bbox(BBOX& /*bb*/) const {
+        bool kdtree_get_bbox(BBOX&) const {
             return false;
         }
     };
 
-    // Define the type for the KD-tree
     typedef nanoflann::KDTreeSingleIndexDynamicAdaptor<nanoflann::L2_Simple_Adaptor<double, KDTree_data>, KDTree_data, 3> Tree;
 
     kino_rrt_star();
@@ -127,7 +122,6 @@ class kino_rrt_star {
 
     void steer_trajectory_angular(Trajectory* fromTrajectory, double target_heading, double max_heading_velocity, double max_heading_acceleration, Trajectory* toChangeTrajectory);
 
-    // Copy Best Branch
     void backtrackTrajectory(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory, Trajectory*& nextBestTrajectory);
 
     void backtrackTrajectoryAEP(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory);

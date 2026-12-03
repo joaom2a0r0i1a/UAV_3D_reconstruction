@@ -9,8 +9,6 @@
 #include "gain_evaluation/gpu_raycast_launch.h"
 #include <yaml-cpp/yaml.h>
 
-/*                CONSTRUCTION               */
-
 bool loadEnvironmentRegion(const ros::NodeHandle& nh, const std::string& region,
                            float& min_x, float& max_x, float& min_y, float& max_y, float& min_z, float& max_z) {
     std::string environment;
@@ -55,7 +53,6 @@ GainEvaluator::GainEvaluator(const ros::NodeHandle& nh_private) {
     nh_private.param("camera_intrinsics/yaw_samples", yaw_samples_, 15);
     nh_private.param("camera_intrinsics/pitch", camera_pitch_, 10.0f);
 
-    // Box Before Offset
     base_min_x_ = min_x_;
     base_max_x_ = max_x_;
     base_min_y_ = min_y_;
@@ -84,29 +81,23 @@ GainEvaluator::~GainEvaluator() {
     }
 }
 
-/*              PRIVATE HELPERS              */
-
-// Bit Packing (Infinite Grid Index)
 inline uint64_t GainEvaluator::pack_index(int x, int y, int z) {
     return ((uint64_t)(x & 0x1FFFFF) << 42) |
            ((uint64_t)(y & 0x1FFFFF) << 21) |
            ((uint64_t)(z & 0x1FFFFF));
 }
 
-// Unknown voxel gain, matches the GPU
 static inline float unknownVoxelGain(float r, float dr, float dtheta_rad, float sin_phi, float dphi_rad) {
     float term1 = 2.0f * r * r * dr;
     float term2 = (dr * dr * dr) / 6.0f;
     return (term1 + term2) * dtheta_rad * sin_phi * sinf(dphi_rad * 0.5f);
 }
 
-// Window start bin for a yaw
 static int cpu_window_start_bin(double yaw, float fov_y_rad, float dtheta_rad, int theta_bins) {
     int start = (int)std::floor(((float)yaw - 0.5f * fov_y_rad + (float)M_PI) / dtheta_rad + 0.5f);
     return ((start % theta_bins) + theta_bins) % theta_bins;
 }
 
-// Pack GPU launcher arguments
 GpuMap GainEvaluator::gpuMap() const {
     return GpuMap{d_map_,
                   cached_dim_.x(), cached_dim_.y(), cached_dim_.z(),
@@ -118,7 +109,6 @@ GpuSensor GainEvaluator::gpuSensor() const {
                      (float)(camera_pitch_ * M_PI / 180.0)};
 }
 
-// Angular bins from range and voxel size
 void GainEvaluator::angularResolution(float& dtheta_rad, float& dphi_rad, int& theta_bins) const {
     int bins = (int)floorf(180.0f * (r_max_ / 5.0f) * (0.2f / dr_) + 1e-3f);
     if (bins < 1) {
@@ -133,7 +123,6 @@ void GainEvaluator::angularResolution(float& dtheta_rad, float& dphi_rad, int& t
     dphi_rad = 2.0f * (float)M_PI / bins;
 }
 
-// CPU angular parameters, mirrors the GPU
 GainEvaluator::ScanParams GainEvaluator::scanParams() const {
     ScanParams s;
     angularResolution(s.dtheta, s.dphi, s.theta_bins);
@@ -143,7 +132,6 @@ GainEvaluator::ScanParams GainEvaluator::scanParams() const {
     return s;
 }
 
-// Pick the FOV yaw window
 std::pair<double, double> GainEvaluator::pickYawWindow(const std::vector<float>& yaw_gains, float dtheta_rad,
                                                        int theta_bins, double fixed_yaw,
                                                        int* out_best_idx, int* out_sectors) const {
@@ -188,8 +176,6 @@ std::pair<double, double> GainEvaluator::pickYawWindow(const std::vector<float>&
     return std::make_pair((double)max_gain, (double)center_angle);
 }
 
-/*               CONFIGURATION               */
-
 double GainEvaluator::getVerticalFoV(double horizontal_fov, int resolution_x, int resolution_y) {
     double aspect_ratio = (double)resolution_x / (double)resolution_y;
     double vertical_fov = 2.0 * std::atan(std::tan(horizontal_fov / 2.0) / aspect_ratio);
@@ -233,8 +219,6 @@ const voxblox::CameraModel& GainEvaluator::getCameraModel() const {
     return cam_model_;
 }
 
-/*            VOXEL / MAP QUERIES            */
-
 VoxelStatus GainEvaluator::getVoxelStatus(const Eigen::Vector3d& position) const {
     voxblox::TsdfVoxel* voxel = tsdf_layer_->getVoxelPtrByCoordinates(position.cast<voxblox::FloatingPoint>());
     if (voxel == nullptr) {
@@ -257,40 +241,31 @@ void GainEvaluator::getVoxelCenter(Eigen::Vector3d* center, const Eigen::Vector3
     *center += voxblox::getCenterPointFromGridIndex(voxel_id, voxel_size_).cast<double>();
 }
 
-/*          MAP PREP + VISUALIZATION         */
-
 std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eigen::Vector3i& dim_out) {
-    // Snap Origin to Voxel Grid
     double ox = std::floor(min_x_ * voxel_size_inv_) * voxel_size_;
     double oy = std::floor(min_y_ * voxel_size_inv_) * voxel_size_;
     double oz = std::floor(min_z_ * voxel_size_inv_) * voxel_size_;
 
-    // Size Grid from Snapped Origin
     int dx = std::ceil((max_x_ - ox) * voxel_size_inv_);
     int dy = std::ceil((max_y_ - oy) * voxel_size_inv_);
     int dz = std::ceil((max_z_ - oz) * voxel_size_inv_);
 
-    // Safety check
     if (dx <= 0 || dy <= 0 || dz <= 0) {
         ROS_WARN("Map bounds invalid or zero! Check min/max params.");
         return std::vector<uint8_t>();
     }
 
-    // Save outputs for GPU
     origin_out = Eigen::Vector3d(ox, oy, oz);
     dim_out = Eigen::Vector3i(dx, dy, dz);
 
-    // Allocate Grid (Default to UNKNOWN = 2)
     std::vector<uint8_t> grid(dx * dy * dz, 2);
 
-    // Allocate Status (Serial)
     voxblox::BlockIndexList blocks;
     tsdf_layer_->getAllAllocatedBlocks(&blocks);
 
     for (const auto& index : blocks) {
         const auto& block = tsdf_layer_->getBlockByIndex(index);
 
-        // If the entire block is outside our area of interest, skip it.
         voxblox::Point block_origin = block.origin();
         float b_size = block.block_size();
 
@@ -300,26 +275,20 @@ std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eige
             continue;
         }
 
-        // Iterate voxels
         for (size_t i = 0; i < block.num_voxels(); ++i) {
             const auto& voxel = block.getVoxelByLinearIndex(i);
 
-            // Skip if unobserved (weight is low)
             if (voxel.weight < 1e-6) {
                 continue;
             }
 
-            // Get World Position
             voxblox::Point p = block.computeCoordinatesFromLinearIndex(i);
 
-            // World to Grid Index
             int gx = std::floor((p.x() - ox) * voxel_size_inv_);
             int gy = std::floor((p.y() - oy) * voxel_size_inv_);
             int gz = std::floor((p.z() - oz) * voxel_size_inv_);
 
-            // Boundary Check (Strict)
             if (gx >= 0 && gx < dx && gy >= 0 && gy < dy && gz >= 0 && gz < dz) {
-                // Flat Index: Z * (Area) + Y * (Width) + X
                 int flat_idx = gz * (dx * dy) + gy * dx + gx;
 
                 if (voxel.distance <= voxel_size_) {
@@ -340,7 +309,6 @@ void GainEvaluator::cacheMapOnGPU(const std::vector<uint8_t>& flat_map, const Ei
         return;
     }
 
-    // Only re-allocate if we need more space or map changed size
     if (d_map_ == nullptr || new_size > cached_map_byte_size_) {
         if (d_map_) {
             wrapper_cuda_free(d_map_);
@@ -349,19 +317,15 @@ void GainEvaluator::cacheMapOnGPU(const std::vector<uint8_t>& flat_map, const Ei
         cached_map_byte_size_ = new_size;
     }
 
-    // This is the "Expensive" 5ms operation
     wrapper_cuda_memcpy(d_map_, flat_map.data(), new_size);
 
-    // Store metadata for the kernel to use later
     cached_origin_ = origin;
     cached_dim_ = dim;
 }
 
 sensor_msgs::PointCloud2 GainEvaluator::visualizeGpuMap(const std::vector<uint8_t>& map, const Eigen::Vector3d& origin, const Eigen::Vector3i& dim) {
-    // 1) Create PCL Cloud
     pcl::PointCloud<pcl::PointXYZRGB> cloud;
 
-    // 2) Reverse the Flattening
     int total_voxels = dim.x() * dim.y() * dim.z();
 
     if (map.size() != total_voxels) {
@@ -372,22 +336,18 @@ sensor_msgs::PointCloud2 GainEvaluator::visualizeGpuMap(const std::vector<uint8_
     for (int z = 0; z < dim.z(); ++z) {
         for (int y = 0; y < dim.y(); ++y) {
             for (int x = 0; x < dim.x(); ++x) {
-                // Reconstruct Index
                 int idx = z * (dim.x() * dim.y()) + y * dim.x() + x;
                 uint8_t val = map[idx];
 
-                // Only Occupied Voxels
                 if (val != 1) {
                     continue;
                 }
 
                 pcl::PointXYZRGB p;
-                // Calculate center of the voxel (Origin + Index*Res + HalfRes)
                 p.x = origin.x() + (x * dr_) + (dr_ * 0.5);
                 p.y = origin.y() + (y * dr_) + (dr_ * 0.5);
                 p.z = origin.z() + (z * dr_) + (dr_ * 0.5);
 
-                // Color: BRIGHT RED for Occupied
                 p.r = 255;
                 p.g = 0;
                 p.b = 0;
@@ -396,7 +356,6 @@ sensor_msgs::PointCloud2 GainEvaluator::visualizeGpuMap(const std::vector<uint8_
         }
     }
 
-    // 3) Convert to ROS Message
     sensor_msgs::PointCloud2 msg;
     if (!cloud.empty()) {
         pcl::toROSMsg(cloud, msg);
@@ -431,7 +390,6 @@ void GainEvaluator::visualizeGain(const Eigen::Vector4d& pose, voxblox::Pointclo
         Eigen::Quaterniond(Eigen::AngleAxisd(pose[3], Eigen::Vector3d::UnitZ())).cast<float>(),
         pose.head<3>().cast<float>()));
 
-    // Get the center of the camera to raycast to.
     voxblox::Transformation camera_pose = cam_model_.getCameraPose();
     voxblox::Point camera_center = camera_pose.getPosition();
     double yaw = pose[3] * 180 / M_PI;
@@ -485,17 +443,13 @@ void GainEvaluator::visualizeGain(const Eigen::Vector4d& pose, voxblox::Pointclo
     }
 }
 
-/*          GAIN - CPU, SINGLE POSE          */
-
 std::pair<double, double> GainEvaluator::computeGainCPU_FlatMap(const std::vector<uint8_t>& flat_map, const Eigen::Vector4d& pose, double fixed_yaw) {
-    // 1) Setup Constants
     ScanParams sp = scanParams();
     float dtheta_rad = sp.dtheta, dphi_rad = sp.dphi, phi_start = sp.phi_start;
     int theta_bins = sp.theta_bins;
 
     std::vector<float> yaw_gains(theta_bins, 0.0f);
 
-    // 2) WOO DDA Raycasting Loop
     for (int t_idx = 0; t_idx < theta_bins; ++t_idx) {
         float theta = -(float)M_PI + (t_idx * dtheta_rad);
 
@@ -590,7 +544,6 @@ std::pair<double, double> GainEvaluator::computeGainCPU_FlatMap(const std::vecto
         }
     }
 
-    // 3) Yaw Window
     return pickYawWindow(yaw_gains, dtheta_rad, theta_bins, fixed_yaw);
 }
 
@@ -601,7 +554,6 @@ double GainEvaluator::computeFixedGainRaycasting(const Eigen::Vector4d& pose, Ei
         Eigen::Quaterniond(Eigen::AngleAxisd(pose[3], Eigen::Vector3d::UnitZ())).cast<float>(),
         pose.head<3>().cast<float>()));
 
-    // Get the center of the camera to raycast to.
     voxblox::Transformation camera_pose = cam_model_.getCameraPose();
     voxblox::Point camera_center = camera_pose.getPosition();
 
@@ -609,7 +561,6 @@ double GainEvaluator::computeFixedGainRaycasting(const Eigen::Vector4d& pose, Ei
 
     double gain = 0.0;
 
-    // This function computes the gain
     double fov_y = fov_y_rad_ / M_PI * 180.0f;
     double fov_p = fov_p_rad_ / M_PI * 180.0f;
 
@@ -669,13 +620,11 @@ std::pair<double, double> GainEvaluator::computeGainRaycasting(const Eigen::Vect
         Eigen::Quaterniond(Eigen::AngleAxisd(pose[3], Eigen::Vector3d::UnitZ())).cast<float>(),
         pose.head<3>().cast<float>()));
 
-    // Get the center of the camera to raycast to.
     voxblox::Transformation camera_pose = cam_model_.getCameraPose();
     voxblox::Point camera_center = camera_pose.getPosition();
 
     double gain = 0.0;
 
-    // This function computes the gain
     double fov_y = fov_y_rad_ / M_PI * 180.0f;
     double fov_p = fov_p_rad_ / M_PI * 180.0f;
 
@@ -689,7 +638,6 @@ std::pair<double, double> GainEvaluator::computeGainRaycasting(const Eigen::Vect
     std::map<int, double> gain_per_yaw;
 
     Eigen::Vector3d vec;
-    // Offset Shifts Bounding Box
     double min_x = static_cast<double>(min_x_) + offset[0];
     double min_y = static_cast<double>(min_y_) + offset[1];
     double min_z = static_cast<double>(min_z_) + offset[2];
@@ -786,7 +734,6 @@ std::pair<double, double> GainEvaluator::computeGainRaycasting(const Eigen::Vect
             }
         }
 
-        // Refine Promising Bins
         std::vector<double> filteredYaws;
         for (int i = 0; i < min_yaw_samples; ++i) {
             int next = (i + 1) % min_yaw_samples;
@@ -862,7 +809,6 @@ std::pair<double, double> GainEvaluator::computeGainRaycastingFromSampledYaw(Eig
             }
         }
 
-        // Refine Promising Bins
         std::vector<double> filteredYaws;
         for (int i = 0; i < min_yaw_samples; ++i) {
             int next = (i + 1) % min_yaw_samples;
@@ -888,12 +834,8 @@ std::pair<double, double> GainEvaluator::computeGainRaycastingFromSampledYaw(Eig
     return std::make_pair(best_gain, best_yaw);
 }
 
-/*            GAIN - CPU, MARGINAL           */
-
 std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(const std::vector<uint8_t>& flat_map, rrt_star::Node* candidate_node, double fixed_yaw, bool one_parent_only, bool commit_observed) {
-    // Marginal gain over all ancestors
 
-    // 1) Ancestor Union
     std::unordered_set<uint64_t> ancestor_union;
     for (rrt_star::Node* a = candidate_node->parent; a != nullptr; a = a->parent) {
         for (const auto& kv : a->observed_unknown_voxels) {
@@ -904,7 +846,6 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
         }
     }
 
-    // 2) Setup Constants
     float ox = cached_origin_.x();
     float oy = cached_origin_.y();
     float oz = cached_origin_.z();
@@ -917,13 +858,11 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
     int theta_bins = sp.theta_bins;
 
     std::vector<float> yaw_gains(theta_bins, 0.0f);
-    // Observed Voxels per Bin
     std::vector<std::vector<uint64_t>> seen_keys_per_bin;
     if (commit_observed) {
         seen_keys_per_bin.resize(theta_bins);
     }
 
-    // 3) Raycasting Loop
     for (int t_idx = 0; t_idx < theta_bins; ++t_idx) {
         float theta = -M_PI + (t_idx * dtheta_rad);
         for (int _r = 0, _nr = angular_bins(fov_p_rad_, dphi_rad); _r < _nr; ++_r) {
@@ -998,11 +937,9 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
         }
     }
 
-    // 4) Yaw Window
     int sectors = 0, best_idx = 0;
     std::pair<double, double> win = pickYawWindow(yaw_gains, dtheta_rad, theta_bins, fixed_yaw, &best_idx, &sectors);
     double max_gain = win.first;
-    // 5) Commit Chosen Window
     if (commit_observed) {
         candidate_node->observed_unknown_voxels.clear();
         for (int k = 0; k < sectors; ++k) {
@@ -1016,17 +953,14 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
 }
 
 std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& pose, const std::vector<uint8_t>& flat_map, const std::vector<float>& parent_R) {
-    // 1) Setup Parameters (Exact match to GPU Wrapper)
     float dr = dr_;
     float r_max = r_max_;
     float fov_y = fov_y_rad_;
     float fov_p = fov_p_rad_;
 
-    // Calculate Dimensions & Intrinsics
     int p_width = ceil((2.0f * r_max_ * tanf(fov_y_rad_ * 0.5f)) / dr_);
     int p_height = ceil((2.0f * r_max_ * tanf(fov_p_rad_ * 0.5f)) / dr_);
 
-    // Intrinsics aligned to (Width - 1)
     float fx = (p_width / 2.0f) / tanf(fov_y * 0.5f);
     float fy = (p_height / 2.0f) / tanf(fov_p * 0.5f);
     float cx = p_width / 2.0f;
@@ -1034,12 +968,10 @@ std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& p
 
     std::vector<float> cpu_buffer(p_width * p_height);
 
-    // 2) Unpack Rotation Basis Vectors
     float r0x = parent_R[0], r0y = parent_R[1], r0z = parent_R[2];
     float r1x = parent_R[3], r1y = parent_R[4], r1z = parent_R[5];
     float r2x = parent_R[6], r2y = parent_R[7], r2z = parent_R[8];
 
-    // 3) Map Data Accessors
     float ox = (float)cached_origin_.x();
     float oy = (float)cached_origin_.y();
     float oz = (float)cached_origin_.z();
@@ -1047,39 +979,32 @@ std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& p
     int dim_y = cached_dim_.y();
     int dim_z = cached_dim_.z();
 
-    // Parent Position from Vector4d
     float pos_x = (float)pose[0];
     float pos_y = (float)pose[1];
     float pos_z = (float)pose[2];
 
-    // 4) Iterate every pixel
     for (int v = 0; v < p_height; ++v) {
         for (int u = 0; u < p_width; ++u) {
             int global_ray_idx = v * p_width + u;
 
-            // 4.1) Unproject Pinhole (Pixel -> Camera Frame)
             float x_cam = (u - cx) / fx;
             float y_cam = (v - cy) / fy;
             float z_cam = 1.0f;
 
-            // 4.2) Rotate to World using Basis Vectors
             float dir_x = x_cam * r0x + y_cam * r1x + z_cam * r2x;
             float dir_y = x_cam * r0y + y_cam * r1y + z_cam * r2y;
             float dir_z = x_cam * r0z + y_cam * r1z + z_cam * r2z;
 
-            // Normalize
             float norm = sqrtf(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z);
             float inv_norm = 1.0f / norm;
             dir_x *= inv_norm;
             dir_y *= inv_norm;
             dir_z *= inv_norm;
 
-            // 4.3) DDA Initialization
             float t = 0.0f;
             float final_depth = r_max;
             float max_t_vox = r_max / dr;
 
-            // Grid Coordinates
             float gx = (pos_x - ox) / dr;
             float gy = (pos_y - oy) / dr;
             float gz = (pos_z - oz) / dr;
@@ -1100,13 +1025,10 @@ std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& p
             float tMaxY = (stepY > 0) ? (iy + 1.0f - gy) * tDeltaY : (gy - iy) * tDeltaY;
             float tMaxZ = (stepZ > 0) ? (iz + 1.0f - gz) * tDeltaZ : (gz - iz) * tDeltaZ;
 
-            // 4.4) DDA Loop
             while (t < max_t_vox) {
                 if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y && iz >= 0 && iz < dim_z) {
-                    // Manual Flattening: z * (dx * dy) + y * dx + x
                     int flat_idx = iz * (dim_x * dim_y) + iy * dim_x + ix;
 
-                    // Read from the DOWNLOADED host map
                     uint8_t val = flat_map[flat_idx];
 
                     if (val == 1) {
@@ -1130,7 +1052,6 @@ std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& p
                 }
             }
 
-            // 4.5) Write Output (Planar Depth)
             float dist_sq = x_cam * x_cam + y_cam * y_cam + 1.0f;
             float cos_theta = 1.0f / sqrtf(dist_sq);
 
@@ -1140,8 +1061,6 @@ std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& p
 
     return cpu_buffer;
 }
-
-/*                 GAIN - GPU                */
 
 std::vector<float> GainEvaluator::parentCamRows(float yaw) const {
     const float pitch = (float)(camera_pitch_ * M_PI / 180.0);
@@ -1158,7 +1077,6 @@ void GainEvaluator::ensureDepthPool(int n_slots) {
 }
 
 std::vector<std::pair<double, double>> GainEvaluator::computeGainBatchGPU(const std::vector<double>& pos_x, const std::vector<double>& pos_y, const std::vector<double>& pos_z, const std::vector<float>* fixed_yaws, float* kernel_ms) {
-    // 1) Safety Check
     if (d_map_ == nullptr) {
         ROS_ERROR_THROTTLE(1.0, "[GPU] Map not cached! Call cacheMapOnGPU() first.");
         return {};
@@ -1169,7 +1087,6 @@ std::vector<std::pair<double, double>> GainEvaluator::computeGainBatchGPU(const 
         return {};
     }
 
-    // 2) Marshall Inputs (Double -> Float)
     std::vector<float> x_f(num_candidates);
     std::vector<float> y_f(num_candidates);
     std::vector<float> z_f(num_candidates);
@@ -1180,11 +1097,9 @@ std::vector<std::pair<double, double>> GainEvaluator::computeGainBatchGPU(const 
         z_f[i] = static_cast<float>(pos_z[i]);
     }
 
-    // 3) Output Buffers
     std::vector<float> results_gain(num_candidates);
     std::vector<float> results_yaw(num_candidates);
 
-    // 4) Launch Kernel
     GpuCandidates cands = {x_f.data(), y_f.data(), z_f.data(), num_candidates};
     GpuResult out = {results_gain.data(), results_yaw.data(), nullptr};
     if (fixed_yaws) {
@@ -1193,7 +1108,6 @@ std::vector<std::pair<double, double>> GainEvaluator::computeGainBatchGPU(const 
         launch_absolute_gain_batch(gpuMap(), cands, out, gpuSensor(), kernel_ms);
     }
 
-    // 5) Return Results
     std::vector<std::pair<double, double>> results;
     results.reserve(num_candidates);
     for (int i = 0; i < num_candidates; ++i) {
@@ -1202,11 +1116,9 @@ std::vector<std::pair<double, double>> GainEvaluator::computeGainBatchGPU(const 
     return results;
 }
 
-// Reference marginal gain, CPU depth per node
 void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool one_parent_only) {
     const int per = depthImagePixels();
 
-    // Render Set by Tree Depth
     std::unordered_set<rrt_star::Node*> in_set;
     std::map<int, std::vector<rrt_star::Node*>> levels;
     for (rrt_star::Node* nd : nodes) {
@@ -1221,7 +1133,6 @@ void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nod
         }
     }
 
-    // Snapshot Gain and Yaw
     std::unordered_map<rrt_star::Node*, std::pair<double, double>> saved;
     for (const auto& level : levels) {
         for (rrt_star::Node* a : level.second) {
@@ -1268,7 +1179,6 @@ void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nod
         }
     }
 
-    // Restore Out of Set Ancestors
     std::unordered_set<rrt_star::Node*> keep(nodes.begin(), nodes.end());
     for (const auto& kv : saved) {
         if (!keep.count(kv.first)) {
@@ -1278,7 +1188,6 @@ void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nod
     }
 }
 
-// Batched marginal gain on the GPU pool
 void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node*>& nodes,
                                                 bool optimize_yaw, bool marginal_split, float& kernel_ms) {
     kernel_ms = 0.0f;
@@ -1286,7 +1195,6 @@ void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node
         return;
     }
 
-    // Group by Tree Depth
     std::map<int, std::vector<size_t>> levels;
     int max_slot = 0;
     for (size_t i = 0; i < nodes.size(); ++i) {
@@ -1391,8 +1299,6 @@ void GainEvaluator::fillAbsoluteGains(const std::vector<rrt_star::Node*>& nodes,
     }
 }
 
-/*            DISPATCH & REFERENCE           */
-
 void GainEvaluator::evaluateGains(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map,
                                   const GainConfig& cfg, float& marg_kernel_ms, float& abs_kernel_ms) {
     if (nodes.empty()) {
@@ -1401,7 +1307,6 @@ void GainEvaluator::evaluateGains(const std::vector<rrt_star::Node*>& nodes, con
     const bool gpu = (cfg.eval_compute == "gpu");
 
     if (cfg.marginal_gain && gpu) {
-        // Marginal Gain on GPU Pool
         computeMarginalGainsBatched(nodes, cfg.optimize_yaw, cfg.marginal_split, marg_kernel_ms);
         if (cfg.track_absolute) {
             fillAbsoluteGains(nodes, flat_map, cfg.eval_compute);
@@ -1428,12 +1333,11 @@ void GainEvaluator::evaluateGains(const std::vector<rrt_star::Node*>& nodes, con
             }
         }
     } else if (cfg.marginal_gain && !gpu) {
-        // CPU Marginal Gain
         std::vector<rrt_star::Node*> ordered(nodes);
         rrt_star::sortByDepth(ordered);
         for (rrt_star::Node* nd : ordered) {
             auto r = computeMarginalGainCPU_AllAncestors(flat_map, nd, cfg.optimize_yaw ? NAN : nd->point[3],
-                                                         /*one_parent_only=*/false, /*commit_observed=*/true);
+                                                         false, true);
             nd->gain = r.first;
             if (cfg.optimize_yaw) {
                 nd->point[3] = r.second;
@@ -1443,7 +1347,6 @@ void GainEvaluator::evaluateGains(const std::vector<rrt_star::Node*>& nodes, con
             fillAbsoluteGains(nodes, flat_map, cfg.eval_compute);
         }
     } else {
-        // CPU absolute (own-view) per node.
         for (rrt_star::Node* nd : nodes) {
             auto r = computeGainCPU_FlatMap(flat_map, nd->point, cfg.optimize_yaw ? NAN : nd->point[3]);
             nd->gain = r.first;
@@ -1458,7 +1361,6 @@ void GainEvaluator::evaluateGains(const std::vector<rrt_star::Node*>& nodes, con
     }
 }
 
-// Check batched against reference
 std::pair<double, double> GainEvaluator::checkMarginalBatchedAgainstReference(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool marginal_split, long& yaw_flips) {
     float ms = 0.0f;
     computeMarginalGainsBatched(nodes, optimize_yaw, marginal_split, ms);
@@ -1468,7 +1370,7 @@ std::pair<double, double> GainEvaluator::checkMarginalBatchedAgainstReference(co
         pool_yaw[i] = nodes[i]->point[3];
     }
 
-    computeMarginalGains(nodes, optimize_yaw, /*one_parent_only=*/false);
+    computeMarginalGains(nodes, optimize_yaw, false);
     double max_diff = 0.0, max_dyaw = 0.0;
     yaw_flips = 0;
     for (size_t i = 0; i < nodes.size(); ++i) {
@@ -1484,8 +1386,6 @@ std::pair<double, double> GainEvaluator::checkMarginalBatchedAgainstReference(co
     }
     return {max_diff, max_dyaw};
 }
-
-/*                COST & SCORE               */
 
 void GainEvaluator::computeCost(rrt_star::Node* new_node) {
     new_node->cost = new_node->parent->cost + (new_node->point.head(3) - new_node->parent->point.head(3)).norm();

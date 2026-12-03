@@ -1,60 +1,48 @@
 #ifndef GPU_RAYCAST_MATH_CUH
 #define GPU_RAYCAST_MATH_CUH
 
-// Device raycast library, header only
-
 #include <cuda_runtime.h>
 #include <math_constants.h>
 #include <math.h>
 #include <stdint.h>
 
-/*                  TUNABLES                 */
-
-// Occupancy grid cell states.
 #define V_FREE     0
 #define V_OCCUPIED 1
 #define V_UNKNOWN  2
 
-// Histogram Bin Cap
 #define THETA_BINS_MAX 640
 
 #define MAX_THREADS_PER_BLOCK 512
 
-/*                   TYPES                   */
-
-// Per-launch parameters
 struct KernelParams {
-    float voxel_size;      // Voxel edge length (m)
-    float gain_range;      // Maximum ray range r_max (m)
-    float fov_y_rad;       // Horizontal field of view (rad)
-    float fov_p_rad;       // Vertical field of view (rad)
-    float camera_pitch;    // Camera pitch offset (rad)
+    float voxel_size;
+    float gain_range;
+    float fov_y_rad;
+    float fov_p_rad;
+    float camera_pitch;
 
-    float dtheta;          // Azimuth step, yaw (rad)
-    float dphi;            // Polar step, pitch (rad)
+    float dtheta;
+    float dphi;
 
-    float phi_start;       // First polar angle of the sampled band (rad)
-    float phi_end;         // Last polar angle of the sampled band (rad)
+    float phi_start;
+    float phi_end;
 
-    int   theta_bins;      // Azimuth bins over the full circle, round(2*pi / dtheta)
-    int   rows_in_fov;     // Vertical sample rows, angular_bins(fov_p, dphi)
-    int   sectors_in_fov;  // Best-yaw window width, angular_bins(fov_y, dtheta)
+    int   theta_bins;
+    int   rows_in_fov;
+    int   sectors_in_fov;
 };
 
 namespace gpuray {
 
-// Parent camera geometry
 struct ParentCameraConfig {
     int   p_width, p_height;
     float fx, fy, cx, cy;
 };
 
-// World to camera rotation rows
 struct RotationRows {
     float3 r0, r1, r2;
 };
 
-// 3D voxel DDA state
 struct Dda3 {
     int   ix, iy, iz;
     int   stepX, stepY, stepZ;
@@ -63,7 +51,6 @@ struct Dda3 {
     float t;
 };
 
-// 2D pixel DDA state
 struct Dda2 {
     int   x, y;
     int   x_end, y_end;
@@ -74,164 +61,133 @@ struct Dda2 {
 
 }
 
-/*             APPLICATION VIEWS             */
-
-// Occupancy grid view
 struct MapContext {
     const uint8_t* map;
     int3           dim;
     float3         origin;
 };
 
-// One parent camera frame
 struct ParentFrame {
-    float3                     pos;    // Parent camera position
-    const float*               depth;  // [p_width*p_height] planar depths
-    gpuray::RotationRows       R;      // World to camera rotation
-    gpuray::ParentCameraConfig cam;    // Depth image geometry
+    float3                     pos;
+    const float*               depth;
+    gpuray::RotationRows       R;
+    gpuray::ParentCameraConfig cam;
 };
 
-// Ancestor chain of a candidate
 struct AncestorSet {
-    const float3*              positions;  // [num] ancestor positions
-    const float*               yaws;       // [num] ancestor yaws (parity only, unused in math)
-    const float*               depth;      // [num*per] contiguous depths, or the pool base when pooled
-    const float3*              R_rows;     // [num*3] rotation rows R0,R1,R2 per ancestor
-    int                        num;        // Number of ancestors
-    gpuray::ParentCameraConfig cam;        // Depth image geometry shared by all ancestors
-    const int*                 depth_idx;  // Pool slot per ancestor, or null for contiguous depths
+    const float3*              positions;
+    const float*               yaws;
+    const float*               depth;
+    const float3*              R_rows;
+    int                        num;
+    gpuray::ParentCameraConfig cam;
+    const int*                 depth_idx;
 };
 
-// Per-candidate output buffers.
 struct GainResults {
-    float*       gain;       // [num_candidates] gain per candidate
-    float*       yaw;        // [num_candidates] chosen yaw per candidate
-    float*       depth_all;  // Scratch, one planar depth per cast ray
-    float*       depth;      // [p_width*p_height] final depth buffer per candidate
-    const float* fixed_yaw;  // [num_candidates] fixed yaw per candidate, or null to optimize yaw
+    float*       gain;
+    float*       yaw;
+    float*       depth_all;
+    float*       depth;
+    const float* fixed_yaw;
 };
 
-// Batched ancestor chains
 struct AncestorBatchDev {
-    const int*                 offsets;    // [num_candidates+1] prefix sum of ancestor counts
-    const float3*              pos;        // [total] ancestor positions
-    const float*               yaw;        // [total] ancestor yaws
-    const float*               depth;      // [total*per] contiguous depths, or the depth pool when pooled
-    const float3*              R;          // [total*3] rotation rows per ancestor
-    int                        per;        // Pixels per depth buffer, p_width*p_height
-    gpuray::ParentCameraConfig cam;        // Depth image geometry
-    const int*                 depth_idx;  // Pool slot per ancestor, or null for contiguous depths
+    const int*                 offsets;
+    const float3*              pos;
+    const float*               yaw;
+    const float*               depth;
+    const float3*              R;
+    int                        per;
+    gpuray::ParentCameraConfig cam;
+    const int*                 depth_idx;
 };
 
-// Device buffers of a batched launch
 struct BatchDeviceMem {
-    float3* d_cand;       // Candidate positions [nc]
-    int*    d_off;        // Ancestor offsets [nc+1]
-    float3* d_pos;        // Ancestor positions [total]
-    float*  d_yaw;        // Ancestor yaws [total]
-    float3* d_R;          // Ancestor rotation rows [total*3]
-    int*    d_depth_idx;  // Depth pool slot per ancestor [total]
-    float*  d_gain;       // Output gain per candidate [nc]
-    float*  d_yaw_out;    // Output yaw per candidate [nc]
-    float*  d_fixed_yaw;  // Fixed yaw per candidate, null when optimizing yaw
-    int*    d_out_slot;   // Depth pool write slot per candidate
-    int     rays;         // Rays per candidate
-    int     nc;           // Number of candidates
-    size_t  per;          // Pixels per depth buffer, p_width*p_height
+    float3* d_cand;
+    int*    d_off;
+    float3* d_pos;
+    float*  d_yaw;
+    float3* d_R;
+    int*    d_depth_idx;
+    float*  d_gain;
+    float*  d_yaw_out;
+    float*  d_fixed_yaw;
+    int*    d_out_slot;
+    int     rays;
+    int     nc;
+    size_t  per;
 };
 
-// A candidate ray (world frame).
 struct Ray {
     float3 origin;
     float3 dir;
 };
 
-// Ray with gain weight
 struct MarchRay {
     float3 origin;
     float3 dir;
     float  sin_phi;
 };
 
-// Pose for depth synthesis
 struct CameraPose {
     float3 pos;
     float  yaw;
 };
 
-// Observed free spans (voxels)
 struct SkipSet {
     const float2* intervals;
     int           count;
 };
 
-// Observed free spans (metres)
 struct SkipBuffer {
     float2* intervals;
     int*    count;
     int     capacity;
-    float*  status;     // -1 if any ancestor surface occludes the ray
+    float*  status;
 };
 
-// Pixel clip rectangle
 struct Rect2 {
     float min_x, max_x, min_y, max_y;
 };
 
-// Ray projected into parent image
 struct RayProjection {
-    bool         valid;                           // False if the ray misses the frustum
-    float3       O, D;                            // Ray in the parent camera frame
-    float        w_start, w_end;                  // Inverse depth at the clipped endpoints
-    float        t_visible_start, t_visible_end;  // Metres at clip entry and exit
-    gpuray::Dda2 dda;                             // Pixel walk over the clipped segment
+    bool         valid;
+    float3       O, D;
+    float        w_start, w_end;
+    float        t_visible_start, t_visible_end;
+    gpuray::Dda2 dda;
 };
-
-/*                 PRIMITIVES                */
 
 namespace gpuray {
 
-/*                 CONSTANTS                 */
-
-// Parallel axis threshold
 __device__ __constant__ const float kDirEpsilon     = 1e-9f;
-// Infinite DDA step
 __device__ __constant__ const float kTDeltaInfinity = 1e30f;
-// Gain integral divisor
 __device__ __constant__ const float kGainCubicDiv   = 6.0f;
-// DDA iteration cap
 __device__ __constant__ const int   kMaxDdaSteps    = 8192;
 
-/*                  GEOMETRY                 */
-
-// Unit ray direction from spherical angles
 __device__ inline float3 spherical_ray_dir(float theta, float phi) {
     float sin_phi = sinf(phi);
     return make_float3(cosf(theta) * sin_phi, sinf(theta) * sin_phi, cosf(phi));
 }
 
-// World point to voxel coordinates
 __device__ inline float3 world_to_voxel(float3 p, float3 origin, float voxel_size) {
     return make_float3((p.x - origin.x) / voxel_size,
                        (p.y - origin.y) / voxel_size,
                        (p.z - origin.z) / voxel_size);
 }
 
-// Rotate a vector by stored rows
 __device__ inline float3 apply_rotation_rows(const RotationRows& R, float3 v) {
     return make_float3(R.r0.x * v.x + R.r0.y * v.y + R.r0.z * v.z,
                        R.r1.x * v.x + R.r1.y * v.y + R.r1.z * v.z,
                        R.r2.x * v.x + R.r2.y * v.y + R.r2.z * v.z);
 }
 
-// Pinhole projection to pixels
 __device__ inline float2 project_pinhole(float3 p_cam, const ParentCameraConfig& k) {
     float inv_z = 1.0f / p_cam.z;
     return make_float2(k.fx * p_cam.x * inv_z + k.cx,
                        k.fy * p_cam.y * inv_z + k.cy);
 }
-
-/*               VOXEL INDEXING              */
 
 __device__ inline bool in_bounds(int ix, int iy, int iz, int3 dim) {
     return ix >= 0 && ix < dim.x &&
@@ -239,21 +195,14 @@ __device__ inline bool in_bounds(int ix, int iy, int iz, int3 dim) {
            iz >= 0 && iz < dim.z;
 }
 
-// Flat map index
 __device__ inline int voxel_flat_index(int ix, int iy, int iz, int3 dim) {
     return iz * (dim.x * dim.y) + iy * dim.x + ix;
 }
 
-/*               GAIN INTEGRAL               */
-
-// Volume element of an unknown segment
 __device__ inline float gain_volume_increment(float r, float dr) {
     return 2.0f * r * r * dr + (dr * dr * dr) / kGainCubicDiv;
 }
 
-/*                   3D DDA                  */
-
-// Start a 3D DDA traversal
 __device__ inline Dda3 dda3_init(float3 g, float3 dir) {
     Dda3 d;
     d.ix = floor(g.x);
@@ -276,7 +225,6 @@ __device__ inline Dda3 dda3_init(float3 g, float3 dir) {
     return d;
 }
 
-// Restart a 3D DDA after a jump
 __device__ inline void dda3_reseat(Dda3& d, float3 g, float t) {
     d.ix = floor(g.x);
     d.iy = floor(g.y);
@@ -287,12 +235,10 @@ __device__ inline void dda3_reseat(Dda3& d, float3 g, float t) {
     d.t = t;
 }
 
-// Exit distance of current voxel
 __device__ inline float dda3_t_exit(const Dda3& d) {
     return fminf(d.tMaxX, fminf(d.tMaxY, d.tMaxZ));
 }
 
-// Step to the next voxel
 __device__ inline void dda3_step(Dda3& d) {
     if (d.tMaxX < d.tMaxY && d.tMaxX < d.tMaxZ) {
         d.ix += d.stepX;
@@ -309,9 +255,6 @@ __device__ inline void dda3_step(Dda3& d) {
     }
 }
 
-/*                   2D DDA                  */
-
-// Start a 2D pixel DDA
 __device__ inline Dda2 dda2_init(float2 start, float2 end, int p_width, int p_height) {
     Dda2 d;
     d.x = floor(start.x);
@@ -339,9 +282,6 @@ __device__ inline Dda2 dda2_init(float2 start, float2 end, int p_width, int p_he
     return d;
 }
 
-/*                 YAW WINDOW                */
-
-// Best yaw window over the sector histogram
 __device__ inline int best_yaw_start_index(const float* s_yaw_gains, int theta_bins,
                                            int sectors_in_fov, float* out_gain) {
     float max_gain = 0.0f;
@@ -360,14 +300,12 @@ __device__ inline int best_yaw_start_index(const float* s_yaw_gains, int theta_b
     return best_start_idx;
 }
 
-// Centre yaw of a window
 __device__ inline float yaw_window_center_angle(int best_start_idx, float dtheta, float fov_y_rad) {
     float center_angle = (-CUDART_PI_F + best_start_idx * dtheta) + (fov_y_rad * 0.5f);
     if (center_angle > CUDART_PI_F) center_angle -= (2.0f * CUDART_PI_F);
     return center_angle;
 }
 
-// Window start bin for a yaw
 __device__ inline int window_start_bin_at_yaw(float yaw, float dtheta, float fov_y_rad, int theta_bins) {
     int start = (int)floorf((yaw - 0.5f * fov_y_rad + CUDART_PI_F) / dtheta + 0.5f);
     start %= theta_bins;
@@ -375,7 +313,6 @@ __device__ inline int window_start_bin_at_yaw(float yaw, float dtheta, float fov
     return start;
 }
 
-// Window gain at a fixed yaw
 __device__ inline float window_gain_at_yaw(const float* s_yaw_gains, int theta_bins, int sectors_in_fov,
                                            float dtheta, float fov_y_rad, float yaw) {
     int start = window_start_bin_at_yaw(yaw, dtheta, fov_y_rad, theta_bins);
@@ -384,9 +321,6 @@ __device__ inline float window_gain_at_yaw(const float* s_yaw_gains, int theta_b
     return g;
 }
 
-/*               SKIP INTERVALS              */
-
-// Insert an interval into a sorted set
 __device__ inline void insert_and_merge_interval(float2* intervals, int* count,
                                                  int max_intervals, float lo, float hi) {
     if (hi <= lo) return;
@@ -410,17 +344,11 @@ __device__ inline void insert_and_merge_interval(float2* intervals, int* count,
 
 }
 
-/*                  ROUTINES                 */
-
-/*               SHARED HELPERS              */
-
-// Map cell value, free outside
 __device__ inline uint8_t voxel_value(const MapContext& m, int ix, int iy, int iz) {
     if (!gpuray::in_bounds(ix, iy, iz, m.dim)) return V_FREE;
     return m.map[gpuray::voxel_flat_index(ix, iy, iz, m.dim)];
 }
 
-// Weighted gain of an unknown span
 __device__ inline float ray_segment_gain(float t_enter, float t_exit, float sin_phi,
                                          const KernelParams& p) {
     float dr = (t_exit - t_enter) * p.voxel_size;
@@ -428,7 +356,6 @@ __device__ inline float ray_segment_gain(float t_enter, float t_exit, float sin_
     return gpuray::gain_volume_increment(r, dr) * p.dtheta * sin_phi * sinf(p.dphi * 0.5f);
 }
 
-// Segment factor to metres
 __device__ inline float segment_factor_to_metres(const RayProjection& rp, float factor) {
     if (fabsf(rp.D.z) > 1e-3f) {
         float w = rp.w_start + factor * (rp.w_end - rp.w_start);
@@ -437,7 +364,6 @@ __device__ inline float segment_factor_to_metres(const RayProjection& rp, float 
     return rp.t_visible_start + factor * (rp.t_visible_end - rp.t_visible_start);
 }
 
-// Is the parent pixel a real hit
 __device__ inline bool parent_surface_is_real(const gpuray::ParentCameraConfig& cam,
                                               int x, int y, float parent_z, float range) {
     float px_u = (x + 0.5f - cam.cx) / cam.fx;
@@ -446,7 +372,6 @@ __device__ inline bool parent_surface_is_real(const gpuray::ParentCameraConfig& 
     return parent_z < range * cos_theta;
 }
 
-// Parent frame of ancestor i
 __device__ inline ParentFrame ancestor_frame(const AncestorSet& a, int i) {
     ParentFrame p;
     p.pos   = a.positions[i];
@@ -457,7 +382,6 @@ __device__ inline ParentFrame ancestor_frame(const AncestorSet& a, int i) {
     return p;
 }
 
-// Ancestor set of one candidate
 __device__ inline AncestorSet ancestors_for(const AncestorBatchDev& ab, int candidate) {
     int base = ab.offsets[candidate];
     AncestorSet s;
@@ -476,7 +400,6 @@ __device__ inline AncestorSet ancestors_for(const AncestorBatchDev& ab, int cand
     return s;
 }
 
-// Liang-Barsky segment clip
 __device__ inline bool clip_line_2d(float2 a, float2 b, Rect2 box, float* s0, float* s1) {
     float dx = b.x - a.x;
     float dy = b.y - a.y;
@@ -500,9 +423,6 @@ __device__ inline bool clip_line_2d(float2 a, float2 b, Rect2 box, float* s0, fl
     return true;
 }
 
-/*             PARENT PROJECTION             */
-
-// Project a ray into a parent image
 __device__ inline RayProjection project_ray_into_parent(const ParentFrame& parent,
                                                         Ray ray, float max_dist) {
     RayProjection rp;
@@ -511,14 +431,12 @@ __device__ inline RayProjection project_ray_into_parent(const ParentFrame& paren
     const float z_near = 0.1f;
     const float z_far  = max_dist;
 
-    // 1) Ray into Camera Frame
     float3 diff = make_float3(ray.origin.x - parent.pos.x,
                               ray.origin.y - parent.pos.y,
                               ray.origin.z - parent.pos.z);
     rp.O = gpuray::apply_rotation_rows(parent.R, diff);
     rp.D = gpuray::apply_rotation_rows(parent.R, ray.dir);
 
-    // 2) Depth Range Clip
     float t0 = 0.0f;
     float t1 = max_dist;
     if (fabsf(rp.D.z) < 1e-3f) {
@@ -535,20 +453,17 @@ __device__ inline RayProjection project_ray_into_parent(const ParentFrame& paren
     float3 P_start = make_float3(rp.O.x + t0 * rp.D.x, rp.O.y + t0 * rp.D.y, rp.O.z + t0 * rp.D.z);
     float3 P_end   = make_float3(rp.O.x + t1 * rp.D.x, rp.O.y + t1 * rp.D.y, rp.O.z + t1 * rp.D.z);
 
-    // 3) Project Endpoints
     float inv_z0 = 1.0f / P_start.z;
     float inv_z1 = 1.0f / P_end.z;
     float2 px0 = gpuray::project_pinhole(P_start, parent.cam);
     float2 px1 = gpuray::project_pinhole(P_end, parent.cam);
 
-    // 4) Screen Clip
     float s_min = 0.0f;
     float s_max = 1.0f;
     float eps = 1e-4f;
     Rect2 box = {eps, (float)parent.cam.p_width - eps, eps, (float)parent.cam.p_height - eps};
     if (!clip_line_2d(px0, px1, box, &s_min, &s_max)) return rp;
 
-    // 5) Frustum Interval
     rp.w_start = inv_z0 + s_min * (inv_z1 - inv_z0);
     rp.w_end   = inv_z0 + s_max * (inv_z1 - inv_z0);
     if (fabsf(rp.D.z) > 1e-3f) {
@@ -559,7 +474,6 @@ __device__ inline RayProjection project_ray_into_parent(const ParentFrame& paren
         rp.t_visible_end   = t0 + s_max * (t1 - t0);
     }
 
-    // 6) Pixel DDA Setup
     float2 start = make_float2(px0.x + s_min * (px1.x - px0.x), px0.y + s_min * (px1.y - px0.y));
     float2 end   = make_float2(px0.x + s_max * (px1.x - px0.x), px0.y + s_max * (px1.y - px0.y));
     rp.dda = gpuray::dda2_init(start, end, parent.cam.p_width, parent.cam.p_height);
@@ -567,7 +481,6 @@ __device__ inline RayProjection project_ray_into_parent(const ParentFrame& paren
     return rp;
 }
 
-// Observed free spans from one parent
 __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, const RayProjection& rp,
                                                  const KernelParams& params, SkipBuffer skips) {
     gpuray::Dda2 d = rp.dda;
@@ -587,7 +500,6 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
             float parent_z = parent.depth[d.y * parent.cam.p_width + d.x];
             if (parent_z >= 0.0f) {
                 in_known_space = (z_exit <= parent_z + margin);
-                // Refine Crossing
                 if (!is_first_step && (is_building != in_known_space)) {
                     float dw = rp.w_end - rp.w_start;
                     if (fabsf(dw) > 1e-6f) {
@@ -608,7 +520,6 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
         }
 
         if (is_building && !in_known_space) {
-            // Close Interval
             if (*skips.count < skips.capacity) {
                 float a = segment_factor_to_metres(rp, segment_start_t);
                 float b = segment_factor_to_metres(rp, t_exact);
@@ -634,7 +545,6 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
         }
     }
 
-    // Close at Frustum Exit
     if (is_building && *skips.count < skips.capacity) {
         float a = segment_factor_to_metres(rp, segment_start_t);
         float b = segment_factor_to_metres(rp, 1.0f);
@@ -644,7 +554,6 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
     }
 }
 
-// Skip set over all ancestors
 __device__ inline void compute_multi_segment_skip_distance(const AncestorSet& ancestors, Ray ray,
                                                            const KernelParams& params, SkipBuffer skips) {
     *skips.count = 0;
@@ -656,9 +565,6 @@ __device__ inline void compute_multi_segment_skip_distance(const AncestorSet& an
     }
 }
 
-/*                RAY MARCHING               */
-
-// Distance to first occupied voxel
 __device__ inline float march_first_hit(const MapContext& m, float3 origin, float3 dir,
                                         const KernelParams& p) {
     gpuray::Dda3 d = gpuray::dda3_init(gpuray::world_to_voxel(origin, m.origin, p.voxel_size), dir);
@@ -674,7 +580,6 @@ __device__ inline float march_first_hit(const MapContext& m, float3 origin, floa
     return final_depth;
 }
 
-// Absolute gain along one ray
 __device__ inline float march_gain_basic(const MapContext& m, const MarchRay& ray,
                                          const KernelParams& p, float* out_depth) {
     gpuray::Dda3 d = gpuray::dda3_init(gpuray::world_to_voxel(ray.origin, m.origin, p.voxel_size), ray.dir);
@@ -696,7 +601,6 @@ __device__ inline float march_gain_basic(const MapContext& m, const MarchRay& ra
     return ray_gain;
 }
 
-// Marginal gain along one ray
 __device__ inline float march_marginal_gain_traverse(const MapContext& m, const MarchRay& ray,
                                                      SkipSet skips, const KernelParams& p,
                                                      float* out_final_depth) {
@@ -707,7 +611,6 @@ __device__ inline float march_marginal_gain_traverse(const MapContext& m, const 
     float ray_gain = 0.0f;
 
     for (int s = 0; s < gpuray::kMaxDdaSteps && d.t < max_t; ++s) {
-        // Drop Passed Intervals
         while (current_skip_idx < skips.count && d.t >= skips.intervals[current_skip_idx].y) current_skip_idx++;
 
         uint8_t val = voxel_value(m, d.ix, d.iy, d.iz);
@@ -716,7 +619,6 @@ __device__ inline float march_marginal_gain_traverse(const MapContext& m, const 
             break;
         }
         if (val == V_UNKNOWN) {
-            // Inside Observed Span
             bool inside = (current_skip_idx < skips.count &&
                            d.t >= skips.intervals[current_skip_idx].x &&
                            d.t <  skips.intervals[current_skip_idx].y);
@@ -734,9 +636,6 @@ __device__ inline float march_marginal_gain_traverse(const MapContext& m, const 
     return ray_gain;
 }
 
-/*              DEPTH SYNTHESIS              */
-
-// Depth buffer of one pose
 __device__ inline void generate_depth_buffer(const MapContext& m, const gpuray::ParentCameraConfig& cam,
                                              CameraPose pose, const KernelParams& p, float* depth_out) {
     float cos_y = cosf(pose.yaw),         sin_y = sinf(pose.yaw);

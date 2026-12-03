@@ -1,8 +1,3 @@
-// GPU Marginal Gain Benchmark
-// Modes:
-//   gpu_tester [nc] [max_depth] [grid]
-//   gpu_tester --verify [N]
-
 #include <ros/ros.h>
 #include <cstdio>
 #include <cstdint>
@@ -16,7 +11,6 @@
 #include "gain_evaluation/gpu_raycast_launch.h"
 #include "gain_evaluation/gain_evaluator.h"
 
-// One synthetic wavefront held in host memory.
 struct Batch {
     int32_t dx, dy, dz;
     float   ox, oy, oz;
@@ -34,7 +28,6 @@ struct Batch {
     }
 };
 
-// Build a synthetic pooled batch
 static void synthesize(Batch& b, int nc, int max_depth, int D) {
     b.voxel = 0.2f;
     b.r_max = 5.0f;
@@ -49,10 +42,10 @@ static void synthesize(Batch& b, int nc, int max_depth, int D) {
 
     std::mt19937 rng(12345);
     size_t ncells = (size_t)D * D * D;
-    b.map.assign(ncells, 2 /*V_UNKNOWN*/);
+    b.map.assign(ncells, 2);
     std::uniform_int_distribution<size_t> cell(0, ncells - 1);
     for (size_t i = 0; i < ncells / 40; ++i) {
-        b.map[cell(rng)] = 1 /*V_OCCUPIED*/;
+        b.map[cell(rng)] = 1;
     }
 
     const float c = D * b.voxel * 0.5f;
@@ -75,7 +68,6 @@ static void synthesize(Batch& b, int nc, int max_depth, int D) {
     b.num_candidates = nc;
     b.total_ancestors = total;
 
-    // Pool Size from VRAM
     const size_t POOL_BUDGET = (size_t)5 * 1024 * 1024 * 1024;
     int pool_cap = (int)std::min<size_t>((size_t)nc, POOL_BUDGET / (per * sizeof(float)));
     b.num_nodes = std::max(1, pool_cap);
@@ -112,13 +104,11 @@ static void synthesize(Batch& b, int nc, int max_depth, int D) {
     }
 }
 
-// Ancestor batch view
 static GpuAncestorBatch ancestor_batch(const Batch& b, int N, int total_N) {
     return GpuAncestorBatch{N, b.offsets.data(), total_N, b.apos.data(), b.ayaw.data(),
                             b.aR.data(), b.depth_idx.data()};
 }
 
-// Upload the depth pool
 static float* make_pool(const Batch& b, int N, std::vector<int>& out_slot) {
     int per_i = (int)b.per();
     float* d_pool = nullptr;
@@ -132,7 +122,6 @@ static float* make_pool(const Batch& b, int N, std::vector<int>& out_slot) {
     return d_pool;
 }
 
-// Timed Iterations
 static int iters_for(int N) {
     if (N <= 4096) {
         return 20;
@@ -143,7 +132,6 @@ static int iters_for(int N) {
     return 3;
 }
 
-// Time fused and split
 static void run_and_report(uint8_t* d_map, const Batch& b, int N, int iters) {
     N = std::min(N, b.num_candidates);
     int total_N = b.offsets[N];
@@ -181,7 +169,6 @@ static void run_and_report(uint8_t* d_map, const Batch& b, int N, int iters) {
     wrapper_depth_pool_free(d_pool);
 }
 
-// Batched kernels against the single-node reference
 static void verify_against_reference(uint8_t* d_map, const Batch& b, int N) {
     N = std::min(N, b.num_candidates);
     size_t per = b.per();
@@ -201,7 +188,6 @@ static void verify_against_reference(uint8_t* d_map, const Batch& b, int N) {
     launch_marginal_gain_batch_split(map, cands, anc, oS, cfg, &ms, nullptr, d_pool, out_slot.data());
     wrapper_depth_pool_free(d_pool);
 
-    // Contiguous Reference Chains
     double mF = 0, mS = 0, mFixed = 0, mSingle = 0;
     int nSingle = 0;
     printf("\n  cand | anc |  single  |  fused   |  split\n");
@@ -230,13 +216,11 @@ static void verify_against_reference(uint8_t* d_map, const Batch& b, int N) {
         mF = std::max(mF, fabs((double)gF[c] - g4));
         mS = std::max(mS, fabs((double)gS[c] - g4));
 
-        // Fixed Yaw Parity
         float gfx = 0, yfx = 0;
         GpuResult ofx = {&gfx, &yfx, nullptr};
         launch_marginal_gain_fixed(map, cand, ga, ofx, cfg, y4);
         mFixed = std::max(mFixed, fabs((double)gfx - g4));
 
-        // Single Parent Track
         if (cnt == 1) {
             mSingle = std::max(mSingle, std::max(fabs((double)gF[c] - g4), fabs((double)gS[c] - g4)));
             ++nSingle;
@@ -250,7 +234,6 @@ static void verify_against_reference(uint8_t* d_map, const Batch& b, int N) {
     printf("fixed-yaw launcher parity: max|fixed(opt yaw) - optimize| = %.2e   (expect ~0, same window)\n", mFixed);
 }
 
-// --cpucheck: CPU raycasters against the GPU
 static void run_cpucheck(int N) {
     ros::NodeHandle nh("~");
     GainEvaluator ev(nh);
@@ -260,7 +243,6 @@ static void run_cpucheck(int N) {
     voxblox::Layer<voxblox::TsdfVoxel> layer(vs, 16u);
     ev.setTsdfLayer(&layer);
 
-    // Synthetic Map and Voxblox Layer
     Eigen::Vector3d origin(-6.0, -6.0, -1.0);
     Eigen::Vector3i dims(dim, dim, dim);
     std::vector<uint8_t> flat((size_t)dim * dim * dim, 2);
@@ -303,14 +285,12 @@ static void run_cpucheck(int N) {
         Eigen::Vector4d pose(x, y, z, fyaw);
         std::vector<double> X{x}, Y{y}, Z{z};
 
-        // optimize-yaw
         double gpu_o = ev.computeGainBatchGPU(X, Y, Z, nullptr, nullptr)[0].first;
         double cpu_o = ev.computeGainCPU_FlatMap(flat, pose, NAN).first;
         double leg_o = ev.computeGainRaycasting(pose, true).first;
         m_cpu_o = std::max(m_cpu_o, std::fabs(cpu_o - gpu_o));
         m_leg_o = std::max(m_leg_o, std::fabs(leg_o - gpu_o));
 
-        // fixed-yaw (pose's own yaw)
         std::vector<float> fy{(float)fyaw};
         double gpu_f = ev.computeGainBatchGPU(X, Y, Z, &fy, nullptr)[0].first;
         double cpu_f = ev.computeGainCPU_FlatMap(flat, pose, fyaw).first;
@@ -328,7 +308,6 @@ static void run_cpucheck(int N) {
     printf("  fixed:     cpuFlat=%.3e   legFixed=%.3e\n",   m_cpu_f, m_leg_f);
 }
 
-// --refcheck: batched pool against the reference
 static void run_refcheck() {
     ros::NodeHandle nh("~");
     GainEvaluator ev(nh);
@@ -355,7 +334,6 @@ static void run_refcheck() {
     }
     ev.cacheMapOnGPU(flat, origin, dims);
 
-    // Synthetic Tree
     std::vector<std::unique_ptr<rrt_star::Node>> storage;
     auto mk = [&](double x, double y, double z, double yaw, rrt_star::Node* parent) -> rrt_star::Node* {
         auto n = std::make_unique<rrt_star::Node>(Eigen::Vector4d(x, y, z, yaw));
@@ -391,15 +369,14 @@ static void run_refcheck() {
     }
 
     long flips = 0;
-    double d_fused = ev.checkMarginalBatchedAgainstReference(nodes, /*optimize=*/true,  /*split=*/false, flips).first;
-    double d_split = ev.checkMarginalBatchedAgainstReference(nodes, /*optimize=*/true,  /*split=*/true,  flips).first;
-    double d_fixed = ev.checkMarginalBatchedAgainstReference(nodes, /*optimize=*/false, /*split=*/false, flips).first;
+    double d_fused = ev.checkMarginalBatchedAgainstReference(nodes, true, false, flips).first;
+    double d_split = ev.checkMarginalBatchedAgainstReference(nodes, true, true, flips).first;
+    double d_fixed = ev.checkMarginalBatchedAgainstReference(nodes, false, false, flips).first;
     printf("refcheck: %zu tree nodes | batched-vs-reference max|dGain|:  fused=%.3e  split=%.3e  fixed=%.3e\n",
            nodes.size(), d_fused, d_split, d_fixed);
     printf("          (expect ~1e-5 atomic-order floor; large => reference/fold bug)\n");
 }
 
-// --batchcheck: incremental batches against the reference
 static void run_batchcheck() {
     ros::NodeHandle nh("~");
     GainEvaluator ev(nh);
@@ -459,7 +436,6 @@ static void run_batchcheck() {
         }
     }
 
-    // One Tree Level per Batch
     std::map<int, std::vector<rrt_star::Node*>> levels;
     for (rrt_star::Node* nd : nodes) {
         int d = 0;
@@ -471,14 +447,14 @@ static void run_batchcheck() {
 
     float ms = 0.0f;
     for (auto& kv : levels) {
-        ev.computeMarginalGainsBatched(kv.second, /*optimize=*/true, /*split=*/false, ms);
+        ev.computeMarginalGainsBatched(kv.second, true, false, ms);
     }
     std::unordered_map<rrt_star::Node*, double> incr;
     for (rrt_star::Node* nd : nodes) {
         incr[nd] = nd->gain;
     }
 
-    ev.computeMarginalGains(nodes, /*optimize=*/true, /*one_parent_only=*/false);
+    ev.computeMarginalGains(nodes, true, false);
     double maxd = 0.0;
     int worst = -1;
     for (size_t i = 0; i < nodes.size(); ++i) {

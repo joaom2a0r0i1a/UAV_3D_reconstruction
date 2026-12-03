@@ -1,7 +1,5 @@
 #include "rrt_construction/rrt_star_kd.h"
 
-/*                CONSTRUCTION               */
-
 rrt_star::Node::Node(const Eigen::Vector4d& p)
     : point(p), parent(nullptr), cost(0), gain(0), absolute_gain(-1.0), absolute_yaw(0.0), score(0), cum_gain(0) {}
 
@@ -26,8 +24,6 @@ void rrt_star::initializeKDTreeWithNodes(std::vector<std::unique_ptr<Node>>& nod
     tree_data_.addNodes(nodes);
     kdtree_->addPoints(0, tree_data_.points.size() - 1);
 }
-
-/*                  SAMPLING                 */
 
 void rrt_star::computeSamplingDimensions(double radius, Eigen::Vector3d& result) {
     static std::random_device rd;
@@ -66,8 +62,6 @@ void rrt_star::computeSamplingDimensionsYaw(double radius, Eigen::Vector4d& resu
     result = Eigen::Vector4d(rand_x, rand_y, rand_z, rand_yaw);
 }
 
-/*              NEAREST QUERIES              */
-
 void rrt_star::findNearestKD(const Eigen::Vector3d& point, Node*& nearestNode) {
     double query_pt[3] = {point.x(), point.y(), point.z()};
     nanoflann::KNNResultSet<double> resultSet(1);
@@ -93,8 +87,6 @@ void rrt_star::findNearbyKD(Node* point, double radius, std::vector<Node*>& near
     }
 }
 
-/*                  STEERING                 */
-
 void rrt_star::steer_parent(Node* fromNode, const Eigen::Vector3d& toPoint, double stepSize, std::unique_ptr<Node>& new_node, bool fixed_step, double minEdge) {
     Eigen::Vector3d from = fromNode->point.head<3>();
     double dist = (toPoint - from).norm();
@@ -110,13 +102,10 @@ void rrt_star::steer_parent(Node* fromNode, const Eigen::Vector3d& toPoint, doub
     new_node->parent = fromNode;
 }
 
-/*                RRT* WIRING                */
-
 void rrt_star::chooseParent(Node* new_node, const std::vector<Node*>& nearbyNodes) {
     double minCost = std::numeric_limits<double>::infinity();
     Node* parent = nullptr;
     for (const auto& node : nearbyNodes) {
-        // Skip Blocked Parents
         if (edge_free_ && !edge_free_(node->point.head<3>(), new_node->point.head<3>())) {
             continue;
         }
@@ -134,7 +123,6 @@ void rrt_star::rewire(Node* new_node, std::vector<Node*>& nearby_nodes, double r
     for (Node* node : nearby_nodes) {
         double new_cost = new_node->cost + (node->point.head<3>() - new_node->point.head<3>()).norm();
         if (new_cost < node->cost) {
-            // Skip Blocked Edges
             if (edge_free_ && !edge_free_(new_node->point.head<3>(), node->point.head<3>())) {
                 continue;
             }
@@ -142,7 +130,6 @@ void rrt_star::rewire(Node* new_node, std::vector<Node*>& nearby_nodes, double r
                 std::vector<Node*>& siblings = node->parent->children;
                 siblings.erase(std::remove(siblings.begin(), siblings.end(), node), siblings.end());
             }
-            // Re-link Under New Parent
             node->parent = new_node;
             new_node->children.push_back(node);
             node->cost = new_cost;
@@ -158,8 +145,6 @@ void rrt_star::propagateCost(Node* node) {
     }
 }
 
-/*              PATH EXTRACTION              */
-
 void rrt_star::backtrackPathNode(Node* node, std::vector<Eigen::Vector4d>& path, Node*& nextBestNode) {
     Node* currentNode = node;
     while (currentNode) {
@@ -173,7 +158,6 @@ void rrt_star::backtrackPathNode(Node* node, std::vector<Eigen::Vector4d>& path,
 }
 
 void rrt_star::backtrackPathAEP(Node* node, std::vector<std::unique_ptr<Node>>& path) {
-    // Collect Branch
     std::vector<Node*> chain;
     for (Node* currentNode = node; currentNode; currentNode = currentNode->parent) {
         chain.push_back(currentNode);
@@ -190,8 +174,6 @@ void rrt_star::backtrackPathAEP(Node* node, std::vector<std::unique_ptr<Node>>& 
         path.push_back(std::move(copy));
     }
 }
-
-/*              STATIC UTILITIES             */
 
 void rrt_star::sortByDepth(std::vector<Node*>& nodes) {
     auto depth = [](Node* n) { int d = 0; for (auto* p = n->parent; p; p = p->parent) { ++d;

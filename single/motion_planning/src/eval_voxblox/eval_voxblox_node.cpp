@@ -22,7 +22,6 @@
 
 namespace evaluate {
 
-// Evaluates voxblox maps for the eval_plotting_node
 class EvaluationNode {
   public:
     EvaluationNode(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private);
@@ -34,12 +33,9 @@ class EvaluationNode {
 
     void writeLog(std::string text);
 
-    // nanoflann pcl adapter
     struct TreeData {
-        // data
         std::vector<Eigen::Vector3f> points;
 
-        // nanoflann functionality
         inline std::size_t kdtree_get_point_count() const {
             return points.size();
         }
@@ -55,12 +51,11 @@ class EvaluationNode {
         }
 
         template <class BBOX>
-        bool kdtree_get_bbox(BBOX& /* bb */) const {
+        bool kdtree_get_bbox(BBOX&) const {
             return false;
         }
     };
 
-    // kdtree
     typedef nanoflann::KDTreeSingleIndexAdaptor<
         nanoflann::L2_Simple_Adaptor<float, TreeData>, TreeData, 3>
         KDTree;
@@ -70,27 +65,22 @@ class EvaluationNode {
     ros::NodeHandle nh_private_;
     ros::ServiceServer eval_srv_;
 
-    // params
     std::string p_target_dir_;
     bool p_create_meshes_;
     bool p_evaluate_;
     bool p_error_histogram_;
     bool p_evaluate_volume_;
-    // volume
     double p_truncation_distance_;
     int p_mesh_steps_;
     double p_target_bounding_volume_[6];
 
-    // variables
     int mesh_counter_;
     int hist_bins_;
 
-    // log file
     std::string log_file_path_;
     std::ofstream log_file_;
     std::ofstream hist_file_;
 
-    // Ground truth pointcloud
     pcl::PointCloud<pcl::PointXYZRGB> gt_ptcloud_;
     KDTree* kdtree_;
     TreeData kdtree_data_;
@@ -105,7 +95,6 @@ EvaluationNode::EvaluationNode(const ros::NodeHandle& nh,
 
 bool EvaluationNode::evaluate(std_srvs::Empty::Request& req,
                               std_srvs::Empty::Response& res) {
-    // Get target directory
     nh_private_.getParam("target_directory", p_target_dir_);
     ROS_INFO("Starting voxblox evaluation.");
     log_file_path_ = p_target_dir_ + "/data_log.txt";
@@ -118,7 +107,6 @@ bool EvaluationNode::evaluate(std_srvs::Empty::Request& req,
         return false;
     }
 
-    // Get actions to perform
     nh_private_.param("evaluate", p_evaluate_, true);
     nh_private_.param("create_meshes", p_create_meshes_, true);
     nh_private_.param("mesh_every_n_steps", p_mesh_steps_, 20);
@@ -138,7 +126,6 @@ bool EvaluationNode::evaluate(std_srvs::Empty::Request& req,
     nh_private_.param("reconstruction_box/max_z",
                       p_target_bounding_volume_[5], 0.0);
 
-    // Shift Box by Takeoff Offset
     {
         std::ifstream offset_file((p_target_dir_ + "/offset.txt").c_str());
         double ox = 0.0, oy = 0.0, oz = 0.0;
@@ -153,7 +140,6 @@ bool EvaluationNode::evaluate(std_srvs::Empty::Request& req,
         }
     }
 
-    // Check not previously evaluated
     std::string line;
     if (p_evaluate_ || p_evaluate_volume_) {
         while (std::getline(read_log, line)) {
@@ -169,10 +155,8 @@ bool EvaluationNode::evaluate(std_srvs::Empty::Request& req,
         return true;
     }
 
-    // Setup log file
     log_file_.open(log_file_path_.c_str(), std::ios::app);
 
-    // Load the groundtruth pointcloud.
     std::string gt_path;
     nh_private_.getParam("ground_truth_path", gt_path);
     pcl::PLYReader ply_reader;
@@ -198,7 +182,6 @@ bool EvaluationNode::evaluate(std_srvs::Empty::Request& req,
         kdtree_->buildIndex();
     }
 
-    // Setup hist file
     if (p_error_histogram_ && p_evaluate_) {
         hist_file_.open((p_target_dir_ + "/error_hist.csv").c_str(), std::ios::out);
         hist_file_ << "MapName";
@@ -208,7 +191,6 @@ bool EvaluationNode::evaluate(std_srvs::Empty::Request& req,
         hist_file_ << "\n";
     }
 
-    // Parse and evaluate all lines in the data file
     std::string map_name;
     int n_maps = 0;
     std::ofstream fout;
@@ -224,7 +206,6 @@ bool EvaluationNode::evaluate(std_srvs::Empty::Request& req,
         } else if (map_name == "Unit") {
             map_name = "Unit";
         } else {
-            // Check map exists
             if (!std::ifstream(
                     (p_target_dir_ + "/voxblox_maps/" + map_name + ".vxblx")
                         .c_str())) {
@@ -257,7 +238,6 @@ bool EvaluationNode::evaluate(std_srvs::Empty::Request& req,
     }
     ROS_INFO("Finished processing maps.");
 
-    // Finish
     if (p_evaluate_ || p_evaluate_volume_) {
         if (std::rename((p_target_dir_ + "/voxblox_data_temp.csv").c_str(),
                         (p_target_dir_ + "/voxblox_data.csv").c_str()) != 0) {
@@ -284,7 +264,6 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
         return "meters,meters,meters,percent,percent,m3";
     }
 
-    // Setup the voxblox map and interpolater
     std::shared_ptr<voxblox::Layer<voxblox::TsdfVoxel>> tsdf_layer;
     voxblox::Interpolator<voxblox::TsdfVoxel>::Ptr interpolator;
     voxblox::io::LoadLayer<voxblox::TsdfVoxel>(
@@ -292,7 +271,6 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
     interpolator.reset(
         new voxblox::Interpolator<voxblox::TsdfVoxel>(tsdf_layer.get()));
 
-    // create color mesh
     voxblox::MeshIntegratorConfig mesh_config;
     std::shared_ptr<voxblox::MeshLayer> mesh_layer;
     std::shared_ptr<voxblox::MeshIntegrator<voxblox::TsdfVoxel>> mesh_integrator;
@@ -307,9 +285,6 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
             p_target_dir_ + "/meshes/" + map_name + "color.ply", *mesh_layer);
     }
 
-    // Go through each point, use trilateral interpolation to figure out the
-    // distance at that point. This double-counts -- multiple queries to the same
-    // voxel will be counted separately.
     uint64_t total_evaluated_voxels = 0;
     uint64_t unknown_voxels = 0;
     uint64_t outside_truncation_voxels = 0;
@@ -322,7 +297,6 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
     }
     std::vector<double> abserror;
     if (p_evaluate_) {
-        // Evaluate gt pcl based(# gt points within < trunc_dist)
         for (pcl::PointCloud<pcl::PointXYZRGB>::const_iterator it =
                  gt_ptcloud_.begin();
              it != gt_ptcloud_.end(); ++it) {
@@ -331,12 +305,9 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
 
             float weight = 0.0;
 
-            // We will do multiple lookups -- the first is to determine whether the
-            // voxel exists.
             if (!interpolator->getNearestDistanceAndWeight(point, &distance,
                                                            &weight)) {
                 unknown_voxels++;
-                //} else {
             } else if (weight <= min_weight) {
                 unknown_voxels++;
             } else {
@@ -350,7 +321,6 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
         }
     }
 
-    // Evaluate volume
     double volume = 0.0;
     if (p_evaluate_volume_) {
         voxblox::BlockIndexList blocks;
@@ -360,19 +330,16 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
         const double vs = tsdf_layer->voxel_size();
         const double dv = std::pow(vs, 3);
         for (voxblox::BlockIndex& index : blocks) {
-            // Iterate over all voxels in said blocks.
             voxblox::Block<voxblox::TsdfVoxel>& block =
                 tsdf_layer->getBlockByIndex(index);
             for (size_t linear_index = 0; linear_index < num_voxels_per_block;
                  ++linear_index) {
                 voxblox::TsdfVoxel& voxel = block.getVoxelByLinearIndex(linear_index);
-                // Voxel parsing
                 voxblox::Point voxel_center =
                     block.computeCoordinatesFromLinearIndex(linear_index);
                 if (voxel.weight < min_weight) {
                     continue;
                 }
-                // Count the fraction of the voxel inside the box, per axis overlap over voxel size
                 double fraction = 1.0;
                 for (int axis = 0; axis < 3; ++axis) {
                     const double lo = std::max(voxel_center[axis] - vs / 2, p_target_bounding_volume_[2 * axis]);
@@ -384,21 +351,17 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
         }
     }
 
-    // Coloring: grey -> unknown, green -> 0 error, red -> maximum error
-    // (truncation dist), purple: >truncation
     if (create_mesh) {
         voxblox::BlockIndexList blocks;
         tsdf_layer->getAllAllocatedBlocks(&blocks);
         const size_t vps = tsdf_layer->voxels_per_side();
         const size_t num_voxels_per_block = vps * vps * vps;
         for (voxblox::BlockIndex& index : blocks) {
-            // Iterate over all voxels in said blocks.
             voxblox::Block<voxblox::TsdfVoxel>& block =
                 tsdf_layer->getBlockByIndex(index);
             for (size_t linear_index = 0; linear_index < num_voxels_per_block;
                  ++linear_index) {
                 voxblox::TsdfVoxel& voxel = block.getVoxelByLinearIndex(linear_index);
-                // Voxel parsing
                 voxblox::Point voxel_center =
                     block.computeCoordinatesFromLinearIndex(linear_index);
                 float query_pt[3] = {voxel_center.x(), voxel_center.y(),
@@ -411,12 +374,10 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
                                        nanoflann::SearchParameters(10));
 
                 if (out_dist_sqr > truncation_distance * truncation_distance) {
-                    // voxel is not near the ground truth
                     voxel.color = voxblox::Color(128, 128, 128);
                     continue;
                 }
 
-                // get error of closest gt point
                 voxblox::Point point(kdtree_data_.points[ret_index].x(),
                                      kdtree_data_.points[ret_index].y(),
                                      kdtree_data_.points[ret_index].z());
@@ -432,8 +393,6 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
                     if (distance >= truncation_distance) {
                         voxel.color = voxblox::Color(255, 0, 0);
                     } else {
-                        // In case this fails, distance is still the nearest neighbor
-                        // distance.
                         double frac = std::abs(distance) / truncation_distance;
                         double r = std::min((frac - 0.5) * 2.0 + 1.0, 1.0) * 255;
                         double g = (1.0 - frac) * 2 * 255;
@@ -446,7 +405,6 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
             }
         }
 
-        // produce the now colored mesh
         mesh_layer.reset(new voxblox::MeshLayer(tsdf_layer->block_size()));
         mesh_integrator.reset(new voxblox::MeshIntegrator<voxblox::TsdfVoxel>(
             mesh_config, tsdf_layer.get(), mesh_layer.get()));
@@ -456,7 +414,6 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
     }
 
     std::ostringstream result("");
-    // Evaluate result
     double mean = 0.0;
     double rmse = 0.0;
     for (int i = 0; i < abserror.size(); ++i) {
@@ -483,12 +440,10 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
         unknown = static_cast<double>(unknown_voxels) / total_evaluated_voxels;
     }
 
-    // Build result
     result << mean << "," << stddev << "," << rmse << "," << unknown << ","
            << outside << "," << volume;
 
     if (p_error_histogram_) {
-        // create histogram of error distribution
         std::vector<int> histogram(hist_bins_);
         const double bin_size =
             truncation_distance / (static_cast<double>(hist_bins_) - 1.0);
@@ -516,7 +471,7 @@ void EvaluationNode::writeLog(std::string text) {
     log_file_ << std::put_time(&tm, "[%Y-%m-%d %H:%M:%S] ") << text << "\n";
 }
 
-}  // namespace evaluate
+}
 
 int main(int argc, char** argv) {
     ros::init(argc, argv, "evaluation_node");

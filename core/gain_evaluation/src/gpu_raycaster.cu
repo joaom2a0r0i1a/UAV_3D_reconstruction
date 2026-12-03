@@ -8,14 +8,8 @@
 #include <gain_evaluation/gpu_raycast_math.cuh>
 #include <gain_evaluation/gpu_raycast_launch.h>
 
-// Split Launcher Tile Size
 #define SPLIT_CHUNK 128
 
-// CUDA kernels and launchers
-
-/*                HOST HELPERS               */
-
-// Angular bins from range and voxel size
 static void set_angular_resolution(KernelParams& params, float voxel_size, float gain_range) {
     int bins = (int)floorf(180.0f * (gain_range / 5.0f) * (0.2f / voxel_size) + 1e-3f);
     if (bins < 1) bins = 1;
@@ -26,7 +20,6 @@ static void set_angular_resolution(KernelParams& params, float voxel_size, float
     params.dphi = 2.0f * CUDART_PI_F / bins;
 }
 
-// Pack the launch parameters
 static KernelParams make_kernel_params(float voxel_size, float gain_range,
                                        float fov_y, float fov_p, float pitch) {
     KernelParams params;
@@ -42,13 +35,11 @@ static KernelParams make_kernel_params(float voxel_size, float gain_range,
     params.phi_start = phi_center - (params.fov_p_rad * 0.5f);
     params.phi_end   = phi_center + (params.fov_p_rad * 0.5f);
 
-    // Sample Counts
     params.rows_in_fov    = angular_bins(params.fov_p_rad, params.dphi);
     params.sectors_in_fov = angular_bins(params.fov_y_rad, params.dtheta);
     return params;
 }
 
-// Parent depth image geometry
 static gpuray::ParentCameraConfig derive_camera_config(float gain_range, float voxel_size,
                                                        const KernelParams& params) {
     gpuray::ParentCameraConfig cam;
@@ -61,7 +52,6 @@ static gpuray::ParentCameraConfig derive_camera_config(float gain_range, float v
     return cam;
 }
 
-// Pick the FOV window
 __device__ inline void pick_yaw_window(const float* s_yaw_gains, const KernelParams& params,
                                        const float* fixed_yaw, int candidate,
                                        float* out_gain, float* out_center) {
@@ -78,9 +68,6 @@ __device__ inline void pick_yaw_window(const float* s_yaw_gains, const KernelPar
     }
 }
 
-/*          KERNELS - ABSOLUTE GAIN          */
-
-// Absolute gain, one candidate per block
 __global__ void evaluate_gain_kernel(MapContext m, const float3* __restrict__ positions,
                                      float* __restrict__ results_gain,
                                      float* __restrict__ results_yaw,
@@ -118,9 +105,6 @@ __global__ void evaluate_gain_kernel(MapContext m, const float3* __restrict__ po
     }
 }
 
-/*          KERNELS - MARGINAL GAIN          */
-
-// Marginal gain of a single node
 __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* __restrict__ positions,
                                                    AncestorSet ancestors, GainResults out,
                                                    KernelParams params) {
@@ -142,7 +126,6 @@ __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* _
         float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
         float3 cam_pos = positions[candidate];
 
-        // Merge Ancestor Spans
         const int MAX_SEGS = 32;
         float2 skip_m[MAX_SEGS];
         int skip_count = 0;
@@ -182,10 +165,6 @@ __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* _
     generate_depth_buffer(m, ancestors.cam, pose, params, out.depth + candidate * buffer_rays);
 }
 
-/*         KERNELS - BATCHED MARGINAL        */
-
-
-// Fused marginal gain, one block per candidate
 __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* __restrict__ positions,
                                                    AncestorBatchDev ab, GainResults out,
                                                    KernelParams params,
@@ -210,7 +189,6 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
         float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
         float3 cam_pos = positions[candidate];
 
-        // Merge Ancestor Spans
         const int MAX_SEGS = 32;
         float2 skip_m[MAX_SEGS];
         int skip_count = 0;
@@ -247,7 +225,6 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
     generate_depth_buffer(m, ab.cam, pose, params, out.depth + (size_t)wslot * buffer_rays);
 }
 
-// Split stage A, write skip intervals
 __global__ void marginal_skips_stage(const float3* __restrict__ positions, AncestorBatchDev ab,
                                      int cand_base, KernelParams params, float2* __restrict__ skips_out,
                                      int* __restrict__ counts_out, int max_segs) {
@@ -285,7 +262,6 @@ __global__ void marginal_skips_stage(const float3* __restrict__ positions, Ances
     }
 }
 
-// Split stage B, march with skip intervals
 __global__ void marginal_march_stage(MapContext m, const float3* __restrict__ positions,
                                      AncestorBatchDev ab, int cand_base, GainResults out,
                                      KernelParams params, const float2* __restrict__ skips_in,
@@ -334,9 +310,6 @@ __global__ void marginal_march_stage(MapContext m, const float3* __restrict__ po
     generate_depth_buffer(m, ab.cam, pose, params, out.depth + (size_t)out_slot[candidate] * buffer_rays);
 }
 
-/*                 LAUNCHERS                 */
-
-// Pack host config for the device
 static KernelParams params_of(const GpuSensor& cfg) {
     return make_kernel_params(cfg.voxel_size, cfg.gain_range, cfg.fov_y, cfg.fov_p, cfg.pitch);
 }
@@ -345,7 +318,6 @@ static MapContext context_of(const GpuMap& map) {
                       make_float3(map.ox, map.oy, map.oz)};
 }
 
-// Upload candidate positions
 static float3* upload_candidates(const GpuCandidates& cands) {
     float3* d_positions;
     cudaMalloc(&d_positions, cands.count * sizeof(float3));
@@ -358,7 +330,6 @@ static float3* upload_candidates(const GpuCandidates& cands) {
     return d_positions;
 }
 
-/*          ABSOLUTE GAIN LAUNCHERS          */
 extern "C" void launch_absolute_gain_batch(GpuMap map, GpuCandidates cands,
                                            GpuResult out, GpuSensor cfg, float* kernel_ms) {
     KernelParams params = params_of(cfg);
@@ -393,7 +364,6 @@ extern "C" void launch_absolute_gain_batch(GpuMap map, GpuCandidates cands,
     cudaFree(d_results_yaw);
 }
 
-// Absolute gain at fixed yaws
 extern "C" void launch_absolute_gain_batch_fixed(GpuMap map, GpuCandidates cands,
                                                  GpuResult out, GpuSensor cfg,
                                                  const float* fixed_yaws, float* kernel_ms) {
@@ -430,9 +400,6 @@ extern "C" void launch_absolute_gain_batch_fixed(GpuMap map, GpuCandidates cands
     cudaFree(d_fixed_yaw);
 }
 
-/*             MARGINAL LAUNCHERS            */
-
-// Single-node marginal setup
 static int setup_multi_ancestor_marginal(
     const GpuMap& map, GpuVec3 cand, const GpuAncestors& ancestors_in,
     const KernelParams& params, const gpuray::ParentCameraConfig& cam,
@@ -444,7 +411,6 @@ static int setup_multi_ancestor_marginal(
     size_t buffer_size = (size_t)cam.p_width * cam.p_height * sizeof(float);
     size_t per = (size_t)cam.p_width * cam.p_height;
 
-    // Candidate and Output Buffers
     float* d_res_gain;
     float* d_res_yaw;
     float* d_depth_buffer_all;
@@ -455,7 +421,6 @@ static int setup_multi_ancestor_marginal(
     cudaMalloc(&d_depth_buffer_all, buffer_size_all);
     cudaMalloc(&d_depth_buffer, buffer_size);
 
-    // Flattened Ancestor State
     float3* d_parent_pos;
     float3* d_parent_R;
     float*  d_parent_yaw;
@@ -482,7 +447,6 @@ static int setup_multi_ancestor_marginal(
     return rays_per_candidate;
 }
 
-// Download results and free buffers
 static void teardown_multi_ancestor_marginal(
     float3* d_cand_pos, const AncestorSet& ancestors, const GainResults& out,
     const gpuray::ParentCameraConfig& cam, GpuResult result) {
@@ -503,7 +467,6 @@ static void teardown_multi_ancestor_marginal(
     cudaFree(const_cast<float*>(ancestors.depth));
 }
 
-// Marginal gain with best yaw
 extern "C" void launch_marginal_gain(GpuMap map, GpuVec3 cand, GpuAncestors ancestors_in,
                                      GpuResult out, GpuSensor cfg) {
     KernelParams params = params_of(cfg);
@@ -523,7 +486,6 @@ extern "C" void launch_marginal_gain(GpuMap map, GpuVec3 cand, GpuAncestors ance
     teardown_multi_ancestor_marginal(d_cand_pos, ancestors, res, cam, out);
 }
 
-// Marginal gain at a fixed yaw
 extern "C" void launch_marginal_gain_fixed(GpuMap map, GpuVec3 cand, GpuAncestors ancestors_in,
                                            GpuResult out, GpuSensor cfg, float fixed_yaw) {
     KernelParams params = params_of(cfg);
@@ -549,10 +511,6 @@ extern "C" void launch_marginal_gain_fixed(GpuMap map, GpuVec3 cand, GpuAncestor
     teardown_multi_ancestor_marginal(d_cand_pos, ancestors, res, cam, out);
 }
 
-/*         BATCHED MARGINAL LAUNCHERS        */
-
-
-// Batched launch setup
 static AncestorBatchDev setup_batch(const GpuMap& map, const GpuCandidates& cands,
                                     const GpuAncestorBatch& anc, const KernelParams& params,
                                     const gpuray::ParentCameraConfig& cam,
@@ -585,7 +543,6 @@ static AncestorBatchDev setup_batch(const GpuMap& map, const GpuCandidates& cand
     cudaMalloc(&mem->d_gain,    nc * sizeof(float));
     cudaMalloc(&mem->d_yaw_out, nc * sizeof(float));
 
-    // Fixed Yaw per Candidate
     if (fixed_yaws) {
         cudaMalloc(&mem->d_fixed_yaw, nc * sizeof(float));
         cudaMemcpy(mem->d_fixed_yaw, fixed_yaws, nc * sizeof(float), cudaMemcpyHostToDevice);
@@ -608,7 +565,6 @@ static AncestorBatchDev setup_batch(const GpuMap& map, const GpuCandidates& cand
 static void teardown_batch(const BatchDeviceMem& mem, GpuResult out) {
     cudaMemcpy(out.gain, mem.d_gain,    mem.nc * sizeof(float), cudaMemcpyDeviceToHost);
     cudaMemcpy(out.yaw,  mem.d_yaw_out, mem.nc * sizeof(float), cudaMemcpyDeviceToHost);
-    // Depth Stays in Pool
     cudaFree(mem.d_cand);
     cudaFree(mem.d_off);
     cudaFree(mem.d_pos);
@@ -621,7 +577,6 @@ static void teardown_batch(const BatchDeviceMem& mem, GpuResult out) {
     if (mem.d_fixed_yaw) cudaFree(mem.d_fixed_yaw);
 }
 
-// Fused batched marginal gain
 extern "C" void launch_marginal_gain_batch_fused(GpuMap map, GpuCandidates cands,
                                                  GpuAncestorBatch anc, GpuResult out,
                                                  GpuSensor cfg, float* kernel_ms,
@@ -653,7 +608,6 @@ extern "C" void launch_marginal_gain_batch_fused(GpuMap map, GpuCandidates cands
     teardown_batch(mem, out);
 }
 
-// Split batched marginal gain
 extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands,
                                                  GpuAncestorBatch anc, GpuResult out,
                                                  GpuSensor cfg, float* kernel_ms,
@@ -667,7 +621,6 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     GainResults res;
     AncestorBatchDev ab = setup_batch(map, cands, anc, params, cam, &m, &mem, &res, fixed_yaws, d_pool, out_slot);
 
-    // Interval Scratch per Chunk
     const int max_segs = 32;
     const int chunk = min(mem.nc, SPLIT_CHUNK);
     size_t nslots = (size_t)chunk * mem.rays;
@@ -700,14 +653,11 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     teardown_batch(mem, out);
 }
 
-/*                 DEPTH POOL                */
-
 __global__ void fill_float_kernel(float* p, size_t n, float v) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) p[i] = v;
 }
 
-// Grow the depth pool
 extern "C" void wrapper_depth_pool_ensure(float** d_pool, int* capacity, int need, int per) {
     if (need <= *capacity) return;
     int newcap = need;
@@ -732,12 +682,9 @@ extern "C" void wrapper_depth_pool_free(float* d_pool) {
     if (d_pool) cudaFree(d_pool);
 }
 
-// Copy a pool slot to host
 extern "C" void wrapper_depth_slot_to_host(const float* d_pool, int slot, int per, float* host_out) {
     cudaMemcpy(host_out, d_pool + (size_t)slot * per, per * sizeof(float), cudaMemcpyDeviceToHost);
 }
-
-/*               DEVICE MEMORY               */
 
 extern "C" void wrapper_cuda_malloc(uint8_t** dev_ptr, size_t size) {
     cudaMalloc((void**)dev_ptr, size);

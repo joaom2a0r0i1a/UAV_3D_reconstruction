@@ -1,5 +1,3 @@
-// Offline scenario exporter for the supplementary video.
-
 #include <ros/ros.h>
 #include <voxblox_ros/esdf_server.h>
 #include <Eigen/Dense>
@@ -55,8 +53,6 @@ void getNum(int argc, char** argv, const std::string& key, T& dst) {
     }
 }
 
-/*              FLAT MAP HELPERS             */
-
 struct Grid {
     const std::vector<uint8_t>* m;
     Eigen::Vector3d origin;
@@ -81,7 +77,6 @@ struct Grid {
     }
 };
 
-// Is there a wall between a and b
 bool wallBetween(const Grid& g, const Eigen::Vector3d& a, const Eigen::Vector3d& b) {
     const Eigen::Vector3d d = b - a;
     const int n = std::max(1, (int)std::ceil(d.norm() / (g.vs * 0.5)));
@@ -94,7 +89,6 @@ bool wallBetween(const Grid& g, const Eigen::Vector3d& a, const Eigen::Vector3d&
     return false;
 }
 
-// Fraction of rays that hit a voxel
 double hitFraction(const std::vector<float>& db, int w, int h,
                    double fx, double fy, double cx, double cy, double r_max) {
     size_t hits = 0;
@@ -158,7 +152,6 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    /*                 PARAMETERS                */
     nhp.setParam("gain_evaluation/min_x", A.min_x);
     nhp.setParam("gain_evaluation/max_x", A.max_x);
     nhp.setParam("gain_evaluation/min_y", A.min_y);
@@ -175,7 +168,6 @@ int main(int argc, char** argv) {
     nhp.setParam("publish_esdf_map", false);
     nhp.setParam("publish_tsdf_map", false);
 
-    /*                    MAP                    */
     voxblox::EsdfServer server(nh, nhp);
     ROS_INFO("[video_export] loading %s", A.map_path.c_str());
     if (!server.loadMap(A.map_path)) {
@@ -193,7 +185,6 @@ int main(int argc, char** argv) {
     const double v_fov_cam = ev.getVerticalFoV(h_fov, 1080, 720);
     ev.setCameraModelParametersFoV(h_fov, v_fov_cam, 0.2, 5.0);
 
-    // Camera Extrinsics
     {
         Eigen::Affine3d B_C = Eigen::Affine3d::Identity();
         B_C.translation() = Eigen::Vector3d(0.16, 0.0, -0.089);
@@ -230,7 +221,6 @@ int main(int argc, char** argv) {
     ROS_INFO("[video_export] grid %dx%dx%d voxel %.3f | occ %zu unk %zu free %zu | buffer %dx%d = %d rays",
              dim.x(), dim.y(), dim.z(), ev.getVoxelSize(), n_occ, n_unk, n_free, p_w, p_h, p_w * p_h);
 
-    /*                    TREE                   */
     rrt_star T;
     T.setEdgeCollisionChecker([&](const Eigen::Vector3d& a, const Eigen::Vector3d& b) {
         const Eigen::Vector3d d = b - a;
@@ -266,7 +256,6 @@ int main(int argc, char** argv) {
     const int max_tries = A.n_max * 2000;
     while (added < A.n_max && tries < max_tries) {
         ++tries;
-        // Seeded Sampling
         Eigen::Vector3d rand_point;
         {
             std::uniform_real_distribution<double> dis(-bounded_radius, bounded_radius);
@@ -275,7 +264,6 @@ int main(int argc, char** argv) {
             } while (rand_point.norm() > bounded_radius);
         }
         rand_point += root->point.head(3);
-        // Box Check After Steering
         rrt_star::Node* nearest = nullptr;
         T.findNearestKD(rand_point, nearest);
         if (!nearest) {
@@ -328,7 +316,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    /*                   GAINS                   */
     GainEvaluator::GainConfig cfg;
     cfg.marginal_gain = true;
     cfg.optimize_yaw = true;
@@ -340,16 +327,14 @@ int main(int argc, char** argv) {
     ev.evaluateGains(nodes, flat, cfg, marg_ms, abs_ms);
     ROS_INFO("[video_export] GPU kernel: marginal %.2f ms, absolute %.2f ms", marg_ms, abs_ms);
 
-    // Proposed Marginal Gain
     std::map<rrt_star::Node*, double> g_all_db;
     for (rrt_star::Node* n : nodes) {
         g_all_db[n] = n->gain;
     }
 
-    // Single Parent Gain
     std::map<rrt_star::Node*, double> g_sp_db;
     {
-        ev.computeMarginalGains(nodes, /*optimize_yaw=*/false, /*one_parent_only=*/true);
+        ev.computeMarginalGains(nodes, false, true);
         for (rrt_star::Node* n : nodes) {
             g_sp_db[n] = n->gain;
         }
@@ -358,7 +343,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Absolute Gain
     std::map<rrt_star::Node*, double> g_abs_db;
     {
         std::vector<double> px, py, pz;
@@ -379,20 +363,15 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Single Parent at Same Yaw
     std::vector<rrt_star::Node*> by_depth = nodes;
     rrt_star::sortByDepth(by_depth);
-    // Four Gains at the Selected Yaw
     std::map<rrt_star::Node*, double> g_sp_cpu, g_abs_cpu, g_exact;
-    // Commit Ancestors Shallow First
     for (rrt_star::Node* n : by_depth) {
         g_sp_cpu[n] = ev.computeMarginalGainCPU_AllAncestors(flat, n, n->point[3], true, false).first;
         g_exact[n] = ev.computeMarginalGainCPU_AllAncestors(flat, n, n->point[3], false, true).first;
-        // Absolute at Same Yaw
         g_abs_cpu[n] = ev.computeGainCPU_FlatMap(flat, n->point, n->point[3]).first;
     }
 
-    // Node Ids
     std::map<rrt_star::Node*, int> id;
     {
         int k = 0;
@@ -403,7 +382,6 @@ int main(int argc, char** argv) {
     }
     auto id_of_tmp = [&](rrt_star::Node* n) { return id[n]; };
 
-    /*              BRANCH SELECTION             */
     struct Cand {
         rrt_star::Node* n;
         double nonimm, total, g_all, g_sp, g_abs;
@@ -414,7 +392,6 @@ int main(int argc, char** argv) {
     };
     std::vector<Cand> cands;
 
-    // Depth Buffer Cache
     std::map<rrt_star::Node*, double> hitcache;
     const double FX = (p_w / 2.0) / std::tan(1.51844 * 0.5);
     const double FY = (p_h / 2.0) / std::tan(1.01229 * 0.5);
@@ -431,7 +408,6 @@ int main(int argc, char** argv) {
     };
     for (rrt_star::Node* n : nodes) {
         const int d = depthOf(n);
-        // Branch Depth Bounds
         if (d < std::max(2, A.min_depth) || d > A.max_depth) {
             continue;
         }
@@ -439,7 +415,6 @@ int main(int argc, char** argv) {
         if (gb <= 0.0) {
             continue;
         }
-        // Wall Behind an Ancestor
         const std::vector<rrt_star::Node*> anc = ancestorsOf(n);
         bool wall = false;
         int which = -1;
@@ -450,21 +425,18 @@ int main(int argc, char** argv) {
                 break;
             }
         }
-        // Every Viewpoint Shows Structure
         const double hf = hitOf(n);
         const double hp = hitOf(n->parent);
         double hmin = std::min(hf, hp);
         for (rrt_star::Node* a : anc) {
             hmin = std::min(hmin, hitOf(a));
         }
-        // Viewpoint Spacing
         double sp_min = 1e9;
         for (rrt_star::Node* q = n; q && q->parent; q = q->parent) {
             sp_min = std::min(sp_min, (q->point.head(3) - q->parent->point.head(3)).norm());
         }
         cands.push_back({n, gs - ga, gb - ga, ga, gs, gb, d, wall, which, hf, hp, hmin, sp_min});
     }
-    // Rank by Non-Immediate Overlap
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
         return a.nonimm > b.nonimm;
     });
@@ -500,7 +472,6 @@ int main(int argc, char** argv) {
         ROS_ERROR("no candidate with depth>=2");
         return 1;
     }
-    // Prefer a Wall
     auto renderable = [&](const Cand& c) {
         return c.hitfrac >= A.min_hit && c.hitfrac <= A.max_hit &&
                c.parenthit >= A.min_parent_hit && c.minbranchhit >= A.min_branch_hit &&
@@ -550,7 +521,6 @@ int main(int argc, char** argv) {
              best.wall ? "grandparent-overlap ACROSS A WALL (Fig. 3 case)"
                        : "grandparent overlap, NO wall found (fallback)");
 
-    /*                   EXPORT                  */
     const std::string O = A.out_dir;
     std::string mk = "mkdir -p " + O;
     if (system(mk.c_str())) {
@@ -579,7 +549,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Depth Buffers and Voxels
     {
         std::ofstream f(O + "/branch.csv");
         f << "order,id,x,y,z,yaw,g_abs,g_sp,g_all,g_exact_cpu,depth_buffer\n";
@@ -600,7 +569,6 @@ int main(int argc, char** argv) {
               << (n == root ? 0.0 : g_all_db[n]) << ',' << (n == root ? 0.0 : g_exact[n]) << ','
               << name << '\n';
 
-            // Exact Observed Voxels
             {
                 std::vector<uint64_t> keys;
                 keys.reserve(n->observed_unknown_voxels.size());
@@ -631,7 +599,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Local Map Slab
     {
         double lo[3] = {1e9, 1e9, 1e9}, hi[3] = {-1e9, -1e9, -1e9};
         for (rrt_star::Node* n : branch) {
@@ -670,7 +637,6 @@ int main(int argc, char** argv) {
         ROS_INFO("[video_export] local slab: %zu occupied, %zu unknown voxels", no, nu);
     }
 
-    // Top-Down Map Projection
     {
         std::ofstream f(O + "/topdown.u8", std::ios::binary);
         const int z0 = std::max(0, (int)std::floor((0.4 - origin.z()) / grid.vs));

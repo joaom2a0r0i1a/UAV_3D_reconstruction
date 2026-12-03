@@ -12,20 +12,16 @@ Cached::Cached(ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
         "best_node_in", boost::bind(&Cached::callbackBestNode, this, _1, _2), ros::VoidConstPtr(), &fast_queue_);
     ss_best_node = nh_private_.advertiseService(best_node_ops);
 
-    /* Parameter loading */
     mrs_lib::ParamLoader param_loader(nh_private_, "cached");
 
-    // Namespace
     param_loader.loadParam("uav_namespace", ns);
 
-    // Frames, Coordinates and Dimensions
     param_loader.loadParam("frame_id", frame_id);
     param_loader.loadParam("body/frame_id", body_frame_id);
     param_loader.loadParam("local_planning/g_zero", g_zero, 2.0);
     param_loader.loadParam("local_planning/yaw_samples", num_yaw_samples, 10);
     param_loader.loadParam("local_planning/dedup_radius", dedup_radius_, 0.2);
 
-    // Camera
     param_loader.loadParam("camera/h_fov", horizontal_fov);
     param_loader.loadParam("camera/width", resolution_x);
     param_loader.loadParam("camera/height", resolution_y);
@@ -38,7 +34,6 @@ Cached::Cached(ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     sub_gain = nh_private_.subscribe(tree_node_ops);
     sub_uav_state = nh_private_.subscribe("uav_state_in", 10, &Cached::callbackUavState, this);
 
-    // Real World Sources, silent in sim
     sub_local_pose = nh_private_.subscribe("local_pose_in", 10, &Cached::callbackLocalPose, this);
     sub_offset = nh_private_.subscribe("offset_in", 1, &Cached::callbackOffset, this);
 
@@ -46,7 +41,6 @@ Cached::Cached(ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     esdf_map_ = voxblox_server_.getEsdfMapPtr();
     evaluator.setTsdfLayer(tsdf_map_->getTsdfLayerPtr());
 
-    // Setup Tf Transformer
     param_loader.loadParam("use_ns_prefix", use_ns_prefix_, true);
     transformer_ = std::make_unique<mrs_lib::Transformer>("cached");
     transformer_->setDefaultFrame(frame_id);
@@ -55,7 +49,6 @@ Cached::Cached(ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     }
     transformer_->retryLookupNewest(true);
 
-    // Get vertical FoV and setup camera
     vertical_fov = evaluator.getVerticalFoV(horizontal_fov, resolution_x, resolution_y);
     evaluator.setCameraModelParametersFoV(horizontal_fov, vertical_fov, min_distance, max_distance);
     GetTransformation();
@@ -67,8 +60,8 @@ Cached::Cached(ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
 }
 
 void Cached::GetTransformation() {
-    // From Body Frame to Camera Frame
     ros::Duration(0.3).sleep();
+    // external(mrs_lib): getTransform(from, to) takes the source frame first, the reverse of tf2 lookupTransform(target, source)
     auto Message_C_B = transformer_->getTransform(body_frame_id, camera_frame_id, ros::Time(0));
     if (!Message_C_B) {
         ROS_ERROR_THROTTLE(1.0, "[Cached]: could not get transform from body frame to the camera frame!");
@@ -77,7 +70,6 @@ void Cached::GetTransformation() {
 
     T_C_B_message = Message_C_B.value();
 
-    // Transform into matrix
     tf::transformMsgToKindr(T_C_B_message.transform, &T_C_B);
     evaluator.setCameraExtrinsics(T_C_B);
 
@@ -157,7 +149,6 @@ void Cached::callbackGain(const cache_nodes::Node::ConstPtr& msg) {
     Point point(msg->position.x, msg->position.y, msg->position.z);
     std::lock_guard<std::mutex> lock(rtree_mutex_);
 
-    // Spatial de-duplication
     const float r = dedup_radius_;
     Box query_box(Point(msg->position.x - r, msg->position.y - r, msg->position.z - r),
                   Point(msg->position.x + r, msg->position.y + r, msg->position.z + r));

@@ -1,9 +1,7 @@
 #include "rrt_construction/kd_tree.h"
 
-// Constructors
 kd_tree::kd_tree() {}
 
-// Add and clear Nodes
 void kd_tree::KDTree_point::clear() {
     points.clear();
 }

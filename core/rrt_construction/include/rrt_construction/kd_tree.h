@@ -39,12 +39,11 @@ class kd_tree {
         }
 
         template <class BBOX>
-        bool kdtree_get_bbox(BBOX& /*bb*/) const {
+        bool kdtree_get_bbox(BBOX&) const {
             return false;
         }
     };
 
-    // Define the type for the KD-tree
     typedef nanoflann::KDTreeSingleIndexDynamicAdaptor<nanoflann::L2_Simple_Adaptor<double, KDTree_point>, KDTree_point, 3> Tree_points;
 
     kd_tree();

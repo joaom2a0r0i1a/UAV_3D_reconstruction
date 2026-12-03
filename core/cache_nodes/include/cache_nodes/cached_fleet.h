@@ -64,7 +64,6 @@ class Cached_fleet {
 
     std::vector<std::string> uav_ids;
 
-    // Transformer
     std::unique_ptr<mrs_lib::Transformer> transformer_;
 
     geometry_msgs::TransformStamped T_C_B_message;

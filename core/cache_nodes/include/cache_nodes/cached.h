@@ -67,7 +67,6 @@ class Cached {
     std::string camera_frame_id;
     std::string ns;
 
-    // Transformer
     std::unique_ptr<mrs_lib::Transformer> transformer_;
     geometry_msgs::TransformStamped T_C_B_message;
     voxblox::Transformation T_C_B;
@@ -75,10 +74,8 @@ class Cached {
     ros::ServiceServer ss_best_node;
     ros::Subscriber sub_gain;
 
-    // Simulation Variable
     ros::Subscriber sub_uav_state;
 
-    // Real-World Variables
     ros::Subscriber sub_local_pose;
     ros::Subscriber sub_offset;
 

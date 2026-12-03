@@ -22,14 +22,13 @@ class SafeTfBroadcaster {
         const auto& q = msg->pose.orientation;
         const auto& p = msg->pose.position;
 
-        // Check quaternion validity
+        // external(mavros): local_position/pose carries about one corrupt pose per thousand messages (values up to 1e35, corrupt stamps)
         const double norm = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
         if (std::isnan(norm) || norm < 0.1 || norm > 1.1) {
             ROS_WARN_THROTTLE(5, "[TF BROADCAST] Invalid quaternion detected. Norm: %.3f. Skipping transform.", norm);
             return;
         }
 
-        // Check position sanity
         if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
             std::abs(p.x) > max_position_ || std::abs(p.y) > max_position_ ||
             std::abs(p.z) > max_position_) {
@@ -38,7 +37,6 @@ class SafeTfBroadcaster {
             return;
         }
 
-        // Check timestamp jump
         if (has_prev_time_) {
             const double dt = std::abs((current_time - prev_time_).toSec());
             if (dt > max_time_jump_sec_) {
@@ -47,7 +45,6 @@ class SafeTfBroadcaster {
             }
         }
 
-        // Check for jumps no drone could fly
         if (has_prev_pos_ && has_prev_time_) {
             const double dt = std::abs((current_time - prev_time_).toSec());
             const double jump = std::sqrt(std::pow(p.x - prev_pos_[0], 2) +

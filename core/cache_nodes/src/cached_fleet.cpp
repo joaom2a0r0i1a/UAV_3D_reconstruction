@@ -4,19 +4,15 @@ Cached_fleet::Cached_fleet(ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
     : nh_(nh), nh_private_(nh_private), evaluator(nh_private_), voxblox_server_(nh_, nh_private_) {
     ss_best_node = nh_private_.advertiseService("best_node_in", &Cached_fleet::callbackBestNode, this);
 
-    /* Parameter loading */
     mrs_lib::ParamLoader param_loader(nh_private_, "multicached");
 
-    // Namespace
     param_loader.loadParam("uav_namespace", ns);
 
-    // Frames, Coordinates and Dimensions
     param_loader.loadParam("frame_id", frame_id);
     param_loader.loadParam("body/frame_id", body_frame_id);
     param_loader.loadParam("local_planning/g_zero", g_zero, 2.0);
     param_loader.loadParam("local_planning/yaw_samples", num_yaw_samples, 10);
 
-    // Camera
     param_loader.loadParam("camera/h_fov", horizontal_fov);
     param_loader.loadParam("camera/width", resolution_x);
     param_loader.loadParam("camera/height", resolution_y);
@@ -39,13 +35,11 @@ Cached_fleet::Cached_fleet(ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
     esdf_map_ = voxblox_server_.getEsdfMapPtr();
     evaluator.setTsdfLayer(tsdf_map_->getTsdfLayerPtr());
 
-    // Setup Tf Transformer
     transformer_ = std::make_unique<mrs_lib::Transformer>("multicached");
     transformer_->setDefaultFrame(frame_id);
     transformer_->setDefaultPrefix(ns);
     transformer_->retryLookupNewest(true);
 
-    // Get vertical FoV and setup camera
     vertical_fov = evaluator.getVerticalFoV(horizontal_fov, resolution_x, resolution_y);
     evaluator.setCameraModelParametersFoV(horizontal_fov, vertical_fov, min_distance, max_distance);
     GetTransformation();
@@ -54,8 +48,8 @@ Cached_fleet::Cached_fleet(ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
 }
 
 void Cached_fleet::GetTransformation() {
-    // From Body Frame to Camera Frame
     ros::Duration(0.3).sleep();
+    // external(mrs_lib): getTransform(from, to) takes the source frame first, the reverse of tf2 lookupTransform(target, source)
     auto Message_C_B = transformer_->getTransform(body_frame_id, camera_frame_id, ros::Time(0));
     if (!Message_C_B) {
         ROS_ERROR_THROTTLE(1.0, "[Cached_fleet]: could not get transform from body frame to the camera frame!");
@@ -64,7 +58,6 @@ void Cached_fleet::GetTransformation() {
 
     T_C_B_message = Message_C_B.value();
 
-    // Transform into matrix
     tf::transformMsgToKindr(T_C_B_message.transform, &T_C_B);
     evaluator.setCameraExtrinsics(T_C_B);
 

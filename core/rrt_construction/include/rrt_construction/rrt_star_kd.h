@@ -13,8 +13,6 @@
 
 class rrt_star {
   public:
-    /*                 DATA TYPES                */
-
     struct Node {
         Eigen::Vector4d point;
         Node* parent;
@@ -26,12 +24,10 @@ class rrt_star {
         double score;
         double cum_gain;
 
-        // Newly Observed Voxels
         std::unordered_map<uint64_t, uint8_t> observed_unknown_voxels;
 
         std::vector<float> depth_buffer;
 
-        // Depth Pool Slot
         int depth_slot = -1;
         bool depth_in_pool = false;
 
@@ -44,7 +40,6 @@ class rrt_star {
 
         void clear();
 
-        // Add Node to Tree
         inline Node* addNode(std::unique_ptr<Node> newNode, Node* parentNode) {
             if (parentNode) {
                 newNode->parent = parentNode;
@@ -83,15 +78,12 @@ class rrt_star {
         }
 
         template <class BBOX>
-        bool kdtree_get_bbox(BBOX& /*bb*/) const {
+        bool kdtree_get_bbox(BBOX&) const {
             return false;
         }
     };
 
-    // Define the type for the KD-tree
     typedef nanoflann::KDTreeSingleIndexDynamicAdaptor<nanoflann::L2_Simple_Adaptor<double, KDTree_data>, KDTree_data, 3> Tree;
-
-    /*                CONSTRUCTION               */
 
     Node* addKDTreeNode(std::unique_ptr<Node> node);
 
@@ -99,52 +91,35 @@ class rrt_star {
 
     void initializeKDTreeWithNodes(std::vector<std::unique_ptr<Node>>& nodes);
 
-    // Tree Nodes
     inline const std::vector<std::unique_ptr<Node>>& getNodes() const {
         return tree_data_.data;
     }
 
-    // Edge Collision Checker
     using EdgeChecker = std::function<bool(const Eigen::Vector3d&, const Eigen::Vector3d&)>;
     void setEdgeCollisionChecker(EdgeChecker fn) {
         edge_free_ = std::move(fn);
     }
 
-    /*                  SAMPLING                 */
-
     void computeSamplingDimensions(double radius, Eigen::Vector3d& result);
 
     void computeSamplingDimensionsYaw(double radius, Eigen::Vector4d& result);
-
-    /*              NEAREST QUERIES              */
 
     void findNearestKD(const Eigen::Vector3d& point, Node*& nearestNode);
 
     void findNearbyKD(Node* point, double radius, std::vector<Node*>& nearbyNodes);
 
-    /*                  STEERING                 */
-
     void steer_parent(Node* fromNode, const Eigen::Vector3d& toPoint, double stepSize, std::unique_ptr<Node>& new_node, bool fixed_step = false, double minEdge = 0.0);
-
-    /*                RRT* WIRING                */
 
     void chooseParent(Node* point, const std::vector<Node*>& nearbyNodes);
 
     void rewire(Node* new_node, std::vector<Node*>& nearby_nodes, double radius);
 
-    // Update Descendant Costs
     void propagateCost(Node* node);
-
-    /*              PATH EXTRACTION              */
 
     void backtrackPathNode(Node* node, std::vector<Eigen::Vector4d>& path, Node*& nextBestNode);
 
-    // Copy Best Branch
     void backtrackPathAEP(Node* node, std::vector<std::unique_ptr<Node>>& path);
 
-    /*              STATIC UTILITIES             */
-
-    // Sort by Tree Depth
     static void sortByDepth(std::vector<Node*>& nodes);
 
   private:

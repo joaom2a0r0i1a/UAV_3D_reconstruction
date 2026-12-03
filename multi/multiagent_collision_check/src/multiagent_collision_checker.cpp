@@ -53,12 +53,10 @@ bool multiagent::isInCollision(const Eigen::Vector4d& state, const double safety
     return false;
 }
 
-// Keeps a fraction inside the segment, 0 at the start and 1 at the end
 double multiagent::clampFraction(const double fraction) {
     return std::min(std::max(fraction, 0.0), 1.0);
 }
 
-// Closest point on a segment to a point, also for a zero length segment
 Eigen::Vector3d multiagent::closestPointOnSegment(const Eigen::Vector3d& point,
                                                   const Eigen::Vector3d& segment_start,
                                                   const Eigen::Vector3d& segment_end) {
@@ -80,7 +78,6 @@ double multiagent::closestDistanceBetweenLines(const Eigen::Vector3d& start1,
     const double length1_squared = direction1.squaredNorm();
     const double length2_squared = direction2.squaredNorm();
 
-    // Zero Length Segments
     if (length1_squared == 0) {
         return (closestPointOnSegment(start1, start2, end2) - start1).norm();
     }
@@ -93,7 +90,6 @@ double multiagent::closestDistanceBetweenLines(const Eigen::Vector3d& start1,
     const double offset_along1 = direction1.dot(start_offset);
     const double offset_along2 = direction2.dot(start_offset);
 
-    // Closest Point of the Infinite Lines on Segment 1, the start for parallel lines
     const double denominator = length1_squared * length2_squared - directions_dot * directions_dot;
     double fraction1 = 0.0;
     if (denominator > 1e-12 * length1_squared * length2_squared) {
@@ -101,7 +97,6 @@ double multiagent::closestDistanceBetweenLines(const Eigen::Vector3d& start1,
     }
     fraction1 = clampFraction(fraction1);
 
-    // Best Point on Segment 2 for It, then Back on Segment 1
     const double fraction2 = clampFraction((directions_dot * fraction1 + offset_along2) / length2_squared);
     fraction1 = clampFraction((directions_dot * fraction2 - offset_along1) / length1_squared);
 

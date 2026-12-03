@@ -36,6 +36,6 @@ Eigen::Vector3d closestPointOnSegment(const Eigen::Vector3d& point, const Eigen:
 
 double closestDistanceBetweenLines(const Eigen::Vector3d& start1, const Eigen::Vector3d& end1,
                                    const Eigen::Vector3d& start2, const Eigen::Vector3d& end2);
-}  //namespace multiagent
+}
 
 #endif  // MULTIAGENT_COLLISION_CHECKER_H

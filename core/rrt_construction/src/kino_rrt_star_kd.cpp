@@ -1,6 +1,5 @@
 #include "rrt_construction/kino_rrt_star_kd.h"
 
-// Constructors
 kino_rrt_star::kino_rrt_star() {}
 
 kino_rrt_star::Node::Node(const Eigen::Vector4d& p, const Eigen::Vector3d& v, const Eigen::Vector3d& a)
@@ -28,7 +27,6 @@ std::unique_ptr<kino_rrt_star::Trajectory> kino_rrt_star::Trajectory::clone() co
     return copy;
 }
 
-// Add and clear Nodes
 void kino_rrt_star::KDTree_data::clear() {
     points.clear();
     data.clear();
@@ -51,7 +49,6 @@ void kino_rrt_star::initializeKDTreeWithTrajectories(std::vector<std::unique_ptr
     kdtree_->addPoints(0, tree_data_.points.size() - 1);
 }
 
-// RRT implementation
 void kino_rrt_star::computeSamplingDimensions(double radius, Eigen::Vector3d& result) {
     static std::random_device rd;
     static std::mt19937 gen(rd());
@@ -118,11 +115,6 @@ void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velo
     size_t trajectory_size = fromTrajectory->TrajectoryPoints.size();
     Eigen::Vector3d current_velocity;
     current_velocity = fromTrajectory->TrajectoryPoints.back()->velocity;
-    /*if (!reset_velocity) {
-        current_velocity = fromTrajectory->TrajectoryPoints.back()->velocity;
-    } else {
-        current_velocity = Eigen::Vector3d::Zero();
-    }*/
 
     Node* currentNode = fromTrajectory->TrajectoryPoints.back().get();
     double distance = 0.0;
@@ -155,7 +147,6 @@ void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velo
 
     newTrajectory->parent = fromTrajectory;
     while (time < max_time) {
-        //while (distance < stepSize) {
         if (current_velocity.head(2).norm() > max_velocity) {
             current_velocity.head(2) = current_velocity.head(2).normalized() * max_velocity;
             accel[0] = 0;
@@ -201,9 +192,6 @@ void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velo
         std::unique_ptr<Node> newNode = std::make_unique<Node>(Eigen::Vector4d(new_position.x(), new_position.y(), new_position.z(), new_heading), current_velocity, accel);
         Node* newNodePtr = newNode.get();
         newTrajectory->TrajectoryPoints.push_back(std::move(newNode));
-        //newTrajectory->cost += dt;
-        //newTrajectory->cost += (new_position - currentNode->point.head<3>()).norm();
-        //newTrajectory->cost += (max_velocity_modulus - current_velocity.norm());
         newTrajectory->cost2 += (new_position - currentNode->point.head<3>()).norm();
         velocity_sum += current_velocity.norm();
 
@@ -213,7 +201,6 @@ void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velo
         current_heading = new_heading;
         num_points += 1;
     }
-    //newTrajectory->cost = newTrajectory->cost / num_points;
     double average_velocity = velocity_sum / num_points;
     newTrajectory->cost1 = std::abs(max_velocity_modulus - average_velocity);
 }
@@ -223,11 +210,6 @@ void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double m
     size_t trajectory_size = fromTrajectory->TrajectoryPoints.size();
     Eigen::Vector3d current_velocity;
     current_velocity = fromTrajectory->TrajectoryPoints.back()->velocity;
-    /*if (!reset_velocity) {
-        current_velocity = fromTrajectory->TrajectoryPoints.back()->velocity;
-    } else {
-        current_velocity = Eigen::Vector3d::Zero();
-    }*/
 
     Node* currentNode = fromTrajectory->TrajectoryPoints.back().get();
     double distance = 0.0;
@@ -239,7 +221,6 @@ void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double m
 
     newTrajectory->parent = fromTrajectory;
     while (time < max_time) {
-        //while (distance < stepSize) {
         if (current_velocity.head(2).norm() > max_velocity) {
             current_velocity.head(2) = current_velocity.head(2).normalized() * max_velocity;
             accel[0] = 0;
@@ -264,9 +245,6 @@ void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double m
         std::unique_ptr<Node> newNode = std::make_unique<Node>(Eigen::Vector4d(new_position.x(), new_position.y(), new_position.z(), heading), current_velocity, accel);
         Node* newNodePtr = newNode.get();
         newTrajectory->TrajectoryPoints.push_back(std::move(newNode));
-        //newTrajectory->cost += dt;
-        //newTrajectory->cost += (new_position - currentNode->point.head<3>()).norm();
-        //newTrajectory->cost += (max_velocity_modulus - current_velocity.norm());
         newTrajectory->cost2 += (new_position - currentNode->point.head<3>()).norm();
         velocity_sum += current_velocity.norm();
 
@@ -275,7 +253,6 @@ void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double m
         currentNode = newNodePtr;
         num_points += 1;
     }
-    //newTrajectory->cost = newTrajectory->cost / num_points;
     double average_velocity = velocity_sum / num_points;
     newTrajectory->cost1 += std::abs(max_velocity_modulus - average_velocity);
 }
@@ -298,8 +275,6 @@ void kino_rrt_star::steer_trajectory_angular(Trajectory* fromTrajectory, double 
     } else if (heading_difference == 0) {
         accel_heading = 0;
     }
-
-    //toChangeTrajectory->cost2 = abs(heading_difference);
 
     bool in_heading_tolerance = false;
     bool heading_tolerance = max_heading_velocity * dt;
@@ -335,7 +310,6 @@ void kino_rrt_star::steer_trajectory_angular(Trajectory* fromTrajectory, double 
 }
 
 void kino_rrt_star::backtrackTrajectory(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory, Trajectory*& nextBestTrajectory) {
-    // Collect Branch
     std::vector<Trajectory*> chain;
     Trajectory* bestInterior = nullptr;
     for (Trajectory* currentTrajectory = trajectory; currentTrajectory; currentTrajectory = currentTrajectory->parent) {
@@ -349,7 +323,6 @@ void kino_rrt_star::backtrackTrajectory(Trajectory* trajectory, std::vector<std:
     }
     std::reverse(chain.begin(), chain.end());
 
-    // Copy Branch
     fullTrajectory.clear();
     Trajectory* prev_clone = nullptr;
     for (Trajectory* original : chain) {
@@ -364,14 +337,12 @@ void kino_rrt_star::backtrackTrajectory(Trajectory* trajectory, std::vector<std:
 }
 
 void kino_rrt_star::backtrackTrajectoryAEP(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory) {
-    // Collect Branch
     std::vector<Trajectory*> chain;
     for (Trajectory* currentTrajectory = trajectory; currentTrajectory; currentTrajectory = currentTrajectory->parent) {
         chain.push_back(currentTrajectory);
     }
     std::reverse(chain.begin(), chain.end());
 
-    // Copy Branch
     fullTrajectory.clear();
     Trajectory* prev_clone = nullptr;
     for (Trajectory* original : chain) {
