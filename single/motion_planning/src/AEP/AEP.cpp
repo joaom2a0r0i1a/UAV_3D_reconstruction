@@ -407,7 +407,9 @@ void AEP::localPlannerGPU() {
 }
 
 void AEP::evaluateGains(const std::vector<rrt_star::Node*>& nodes) {
-    GainEvaluator::GainConfig cfg{marginal_gain, /*optimize_yaw=*/true, eval_compute, marginal_split, /*also_track_absolute=*/true};
+    const bool optimize_yaw = true;
+    const bool also_track_absolute = true;
+    GainEvaluator::GainConfig cfg{marginal_gain, optimize_yaw, eval_compute, marginal_split, also_track_absolute};
     float marg_ms = 0.0f, abs_ms = 0.0f;
     segment_evaluator.evaluateGains(nodes, flat_map_, cfg, marg_ms, abs_ms);
     bench_kernel_ms_ = marg_ms;

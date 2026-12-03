@@ -290,7 +290,9 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
     }
 
     auto eval = [&](bool marginal, GainEvaluator::EvalCompute compute) {
-        GainEvaluator::GainConfig cfg{marginal, optimize_yaw, compute, false, /*also_track_absolute=*/false};
+        const bool marginal_split = false;
+        const bool also_track_absolute = false;
+        GainEvaluator::GainConfig cfg{marginal, optimize_yaw, compute, marginal_split, also_track_absolute};
         float m0 = 0.0f, m1 = 0.0f;
         seg.evaluateGains(nodes, flat_map, cfg, m0, m1);
     };
@@ -402,7 +404,8 @@ void benchmarkTiming(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nod
 
     float last_marg_ms = 0.0f, last_abs_ms = 0.0f;
     auto time_eval = [&](bool marginal, GainEvaluator::EvalCompute compute, bool split) {
-        GainEvaluator::GainConfig cfg{marginal, optimize_yaw, compute, split, /*also_track_absolute=*/false};
+        const bool also_track_absolute = false;
+        GainEvaluator::GainConfig cfg{marginal, optimize_yaw, compute, split, also_track_absolute};
         auto t0 = std::chrono::high_resolution_clock::now();
         seg.evaluateGains(nodes, flat_map, cfg, last_marg_ms, last_abs_ms);
         return std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - t0).count();
