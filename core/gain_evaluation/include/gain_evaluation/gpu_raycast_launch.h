@@ -63,8 +63,7 @@ typedef struct {
 typedef struct {
     int    count;
     float* pos;    ///< [3*count] x,y,z per ancestor
-    float* yaw;    ///< [count] yaw per ancestor
-    float* R;      ///< [9*count] row-major rotation per ancestor
+    float* R;     ///< [9*count] row-major rotation per ancestor
     float* depth;  ///< [count*p_width*p_height] depth buffers, or null
 } GpuAncestors;
 
@@ -75,7 +74,6 @@ typedef struct {
     const int*   offsets;         ///< [num_candidates+1] prefix sum of per-candidate ancestor counts
     int          total;
     const float* pos;             ///< [3*total] x,y,z per ancestor
-    const float* yaw;             ///< [total] yaw per ancestor
     const float* R;               ///< [9*total] row-major rotation per ancestor
     const int*   depth_idx;       ///< [total] depth pool slot per ancestor
 } GpuAncestorBatch;

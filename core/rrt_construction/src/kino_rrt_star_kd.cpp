@@ -112,7 +112,7 @@ void kino_rrt_star::findNearestKD(const Eigen::Vector3d& point, Trajectory*& nea
     nearestTrajectory = tree_data_.data[index].get();
 }
 
-void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velocity, bool reset_velocity, double target_heading, Eigen::Vector3d& accel, double max_heading_velocity, double max_heading_acceleration, double stepSize, std::unique_ptr<Trajectory>& newTrajectory) {
+void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velocity, double target_heading, Eigen::Vector3d& accel, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory) {
     double dt = 0.1;
     size_t trajectory_size = fromTrajectory->TrajectoryPoints.size();
     Eigen::Vector3d current_velocity;
@@ -206,7 +206,7 @@ void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velo
     newTrajectory->cost1 = std::abs(max_velocity_modulus - average_velocity);
 }
 
-void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double max_velocity, bool reset_velocity, Eigen::Vector3d& accel, double stepSize, std::unique_ptr<Trajectory>& newTrajectory) {
+void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double max_velocity, Eigen::Vector3d& accel, std::unique_ptr<Trajectory>& newTrajectory) {
     double dt = 0.1;
     size_t trajectory_size = fromTrajectory->TrajectoryPoints.size();
     Eigen::Vector3d current_velocity;

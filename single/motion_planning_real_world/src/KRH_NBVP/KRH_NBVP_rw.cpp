@@ -284,7 +284,7 @@ void KRH_NBVP_rw::planStep() {
 
             std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory;
             new_trajectory = std::make_unique<kino_rrt_star::Trajectory>();
-            KinoRRTStar.steer_trajectory(nearest_trajectory, max_velocity, reset_velocity, rand_point_yaw[3], accel, max_heading_velocity, max_heading_accel, step_size, new_trajectory);
+            KinoRRTStar.steer_trajectory(nearest_trajectory, max_velocity, rand_point_yaw[3], accel, max_heading_velocity, max_heading_accel, new_trajectory);
             new_trajectory->TrajectoryPoints.back()->point[3] = rand_point_yaw[3];
 
             bool OutOfBounds = false;

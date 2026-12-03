@@ -72,7 +72,6 @@ struct ParentFrame {
 
 struct AncestorSet {
     const float3*              positions;
-    const float*               yaws;
     const float*               depth;
     const float3*              R_rows;
     int                        num;
@@ -91,7 +90,6 @@ struct GainResults {
 struct AncestorBatchDev {
     const int*                 offsets;
     const float3*              pos;
-    const float*               yaw;
     const float*               depth;
     const float3*              R;
     int                        per;
@@ -103,7 +101,6 @@ struct BatchDeviceMem {
     float3* d_cand;
     int*    d_off;
     float3* d_pos;
-    float*  d_yaw;
     float3* d_R;
     int*    d_depth_idx;
     float*  d_gain;
@@ -140,7 +137,6 @@ struct SkipBuffer {
     float2* intervals_m;
     int*    count;
     int     capacity;
-    float*  status;
 };
 
 struct Rect2 {
@@ -359,14 +355,6 @@ __device__ inline float segment_factor_to_metres(const RayProjection& rp, float 
     return rp.t_visible_start + factor * (rp.t_visible_end - rp.t_visible_start);
 }
 
-__device__ inline bool parent_surface_is_real(const gpuray::ParentCameraConfig& cam,
-                                              int x, int y, float parent_z, float range) {
-    float px_u = (x + 0.5f - cam.cx) / cam.fx;
-    float px_v = (y + 0.5f - cam.cy) / cam.fy;
-    float cos_theta = rsqrtf(px_u * px_u + px_v * px_v + 1.0f);
-    return parent_z < range * cos_theta;
-}
-
 __device__ inline ParentFrame ancestor_frame(const AncestorSet& a, int i) {
     ParentFrame p;
     p.pos   = a.positions[i];
@@ -381,7 +369,6 @@ __device__ inline AncestorSet ancestors_for(const AncestorBatchDev& ab, int cand
     int base = ab.offsets[candidate];
     AncestorSet s;
     s.positions = ab.pos + base;
-    s.yaws      = ab.yaw + base;
     s.R_rows    = ab.R + (size_t)base * 3;
     s.num       = ab.offsets[candidate + 1] - base;
     s.cam       = ab.cam;
@@ -501,9 +488,6 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
                         t_exact = (1.0f / (parent_z + margin) - rp.inv_depth_start) / dw;
                         t_exact = fmaxf(current_t, fminf(t_exact, t_exit));
                     }
-                    if (parent_surface_is_real(parent.cam, d.x, d.y, parent_z, params.gain_range_m)) {
-                        *skips.status = -1.0f;
-                    }
                 }
             }
         }
@@ -552,7 +536,6 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
 __device__ inline void compute_multi_segment_skip_distance(const AncestorSet& ancestors, Ray ray,
                                                            const KernelParams& params, SkipBuffer skips) {
     *skips.count = 0;
-    *skips.status = 1.0f;
     for (int a = 0; a < ancestors.num; ++a) {
         ParentFrame parent = ancestor_frame(ancestors, a);
         RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);

@@ -353,7 +353,7 @@ void KAEP_rw::localPlanner() {
             KinoRRTStar.computeAccelerationSampling(max_accel, accel);
             std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory;
             new_trajectory = std::make_unique<kino_rrt_star::Trajectory>();
-            KinoRRTStar.steer_trajectory_linear(nearest_trajectory, max_velocity, reset_velocity, accel, step_size, new_trajectory);
+            KinoRRTStar.steer_trajectory_linear(nearest_trajectory, max_velocity, accel, new_trajectory);
 
             bool OutOfBounds = false;
 
@@ -519,7 +519,7 @@ void KAEP_rw::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers,
 
             std::unique_ptr<kino_rrt_star::Trajectory> global_new_trajectory;
             global_new_trajectory = std::make_unique<kino_rrt_star::Trajectory>();
-            KinoRRTStar.steer_trajectory_linear(global_nearest_trajectory, max_velocity, reset_velocity, accel, step_size, global_new_trajectory);
+            KinoRRTStar.steer_trajectory_linear(global_nearest_trajectory, max_velocity, accel, global_new_trajectory);
             bool OutOfBounds = false;
 
             if (global_new_trajectory->TrajectoryPoints.back()->point[0] > initial_offset[0] + max_x || global_new_trajectory->TrajectoryPoints.back()->point[0] < initial_offset[0] + min_x || global_new_trajectory->TrajectoryPoints.back()->point[1] < initial_offset[1] + min_y || global_new_trajectory->TrajectoryPoints.back()->point[1] > initial_offset[1] + max_y || global_new_trajectory->TrajectoryPoints.back()->point[2] < initial_offset[2] + min_z || global_new_trajectory->TrajectoryPoints.back()->point[2] > initial_offset[2] + max_z) {

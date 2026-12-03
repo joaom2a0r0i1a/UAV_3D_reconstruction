@@ -127,9 +127,8 @@ __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* _
         const int MAX_SEGS = 32;
         float2 skip_m[MAX_SEGS];
         int skip_count = 0;
-        float status = 1.0f;
         Ray ray = {cam_pos, ray_dir};
-        SkipBuffer skip_out = {skip_m, &skip_count, MAX_SEGS, &status};
+        SkipBuffer skip_out = {skip_m, &skip_count, MAX_SEGS};
         compute_multi_segment_skip_distance(ancestors, ray, params, skip_out);
 
         float2 skip_vox[MAX_SEGS];
@@ -190,9 +189,8 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
         const int MAX_SEGS = 32;
         float2 skip_m[MAX_SEGS];
         int skip_count = 0;
-        float status = 1.0f;
         Ray ray = {cam_pos, ray_dir};
-        SkipBuffer skip_out = {skip_m, &skip_count, MAX_SEGS, &status};
+        SkipBuffer skip_out = {skip_m, &skip_count, MAX_SEGS};
         compute_multi_segment_skip_distance(ancestors, ray, params, skip_out);
 
         float2 skip_vox[MAX_SEGS];
@@ -245,9 +243,8 @@ __global__ void marginal_skips_stage(const float3* __restrict__ positions, Ances
         const int MAX_SEGS = 32;
         float2 skip_m[MAX_SEGS];
         int skip_count = 0;
-        float status = 1.0f;
         Ray ray = {cam_pos, ray_dir};
-        SkipBuffer skip_out = {skip_m, &skip_count, MAX_SEGS, &status};
+        SkipBuffer skip_out = {skip_m, &skip_count, MAX_SEGS};
         compute_multi_segment_skip_distance(ancestors, ray, params, skip_out);
 
         int n = min(skip_count, max_segs);
@@ -421,18 +418,15 @@ static int setup_multi_ancestor_marginal(
 
     float3* d_parent_pos;
     float3* d_parent_R;
-    float*  d_parent_yaw;
     float*  d_parent_depth;
     cudaMalloc(&d_parent_pos,   n * sizeof(float3));
     cudaMalloc(&d_parent_R,     n * 3 * sizeof(float3));
-    cudaMalloc(&d_parent_yaw,   n * sizeof(float));
     cudaMalloc(&d_parent_depth, n * per * sizeof(float));
 
     float3 h_pos = make_float3(cand.x, cand.y, cand.z);
     cudaMemcpy(*d_cand_pos, &h_pos, sizeof(float3), cudaMemcpyHostToDevice);
     cudaMemcpy(d_parent_pos, ancestors_in.pos, n * 3 * sizeof(float), cudaMemcpyHostToDevice);
     cudaMemcpy(d_parent_R,   ancestors_in.R,   n * 9 * sizeof(float), cudaMemcpyHostToDevice);
-    cudaMemcpy(d_parent_yaw, ancestors_in.yaw, n * sizeof(float),     cudaMemcpyHostToDevice);
     if (ancestors_in.depth != nullptr) {
         cudaMemcpy(d_parent_depth, ancestors_in.depth, n * per * sizeof(float), cudaMemcpyHostToDevice);
     } else {
@@ -440,7 +434,7 @@ static int setup_multi_ancestor_marginal(
     }
 
     *m = context_of(map);
-    *ancestors = AncestorSet{d_parent_pos, d_parent_yaw, d_parent_depth, d_parent_R, n, cam};
+    *ancestors = AncestorSet{d_parent_pos, d_parent_depth, d_parent_R, n, cam};
     *out = GainResults{d_res_gain, d_res_yaw, d_depth_buffer_all, d_depth_buffer};
     return rays_per_candidate;
 }
@@ -461,7 +455,6 @@ static void teardown_multi_ancestor_marginal(
     cudaFree(out.depth);
     cudaFree(const_cast<float3*>(ancestors.positions));
     cudaFree(const_cast<float3*>(ancestors.R_rows));
-    cudaFree(const_cast<float*>(ancestors.yaws));
     cudaFree(const_cast<float*>(ancestors.depth));
 }
 
@@ -527,13 +520,11 @@ static AncestorBatchDev setup_batch(const GpuMap& map, const GpuCandidates& cand
 
     cudaMalloc(&mem->d_off, (nc + 1) * sizeof(int));
     cudaMalloc(&mem->d_pos, total * sizeof(float3));
-    cudaMalloc(&mem->d_yaw, total * sizeof(float));
     cudaMalloc(&mem->d_R,   total * 3 * sizeof(float3));
     cudaMalloc(&mem->d_depth_idx, total * sizeof(int));
     cudaMalloc(&mem->d_out_slot, nc * sizeof(int));
     cudaMemcpy(mem->d_off,       anc.offsets,   (nc + 1) * sizeof(int),            cudaMemcpyHostToDevice);
     cudaMemcpy(mem->d_pos,       anc.pos,       (size_t)total * 3 * sizeof(float), cudaMemcpyHostToDevice);
-    cudaMemcpy(mem->d_yaw,       anc.yaw,       total * sizeof(float),             cudaMemcpyHostToDevice);
     cudaMemcpy(mem->d_R,         anc.R,         (size_t)total * 9 * sizeof(float), cudaMemcpyHostToDevice);
     cudaMemcpy(mem->d_depth_idx, anc.depth_idx, total * sizeof(int),               cudaMemcpyHostToDevice);
     cudaMemcpy(mem->d_out_slot,  out_slot_host, nc * sizeof(int),                  cudaMemcpyHostToDevice);
@@ -555,7 +546,7 @@ static AncestorBatchDev setup_batch(const GpuMap& map, const GpuCandidates& cand
     *m = context_of(map);
     *out = GainResults{mem->d_gain, mem->d_yaw_out, nullptr, d_pool};
     out->fixed_yaw = mem->d_fixed_yaw;
-    AncestorBatchDev ab = {mem->d_off, mem->d_pos, mem->d_yaw, d_pool,
+    AncestorBatchDev ab = {mem->d_off, mem->d_pos, d_pool,
                            mem->d_R, (int)per, cam, mem->d_depth_idx};
     return ab;
 }
@@ -566,7 +557,6 @@ static void teardown_batch(const BatchDeviceMem& mem, GpuResult out) {
     cudaFree(mem.d_cand);
     cudaFree(mem.d_off);
     cudaFree(mem.d_pos);
-    cudaFree(mem.d_yaw);
     cudaFree(mem.d_R);
     cudaFree(mem.d_depth_idx);
     cudaFree(mem.d_out_slot);
