@@ -7,7 +7,8 @@ from collections import OrderedDict
 
 MILESTONES = [25, 50, 75, 95]
 LINE_RE = re.compile(r"^(?P<series>.+?): Timing corresponding to Known voxels = "
-                     r"(?P<known>\d+)% is time = (?P<t>[-\d.]+) \+/- (?P<s>[-\d.]+) minutes\.")
+                     r"(?P<known>\d+)% is time = (?P<t>[-\d.]+|nan) \+/- (?P<s>[-\d.]+|nan) minutes\."
+                     r"(?: \((?P<k>\d+) of (?P<n>\d+) reached\))?")
 FINAL_RE = re.compile(r"^(?P<series>.+?): Final coverage = (?P<c>[-\d.]+) \+/- (?P<s>[-\d.]+)%\.")
 
 
@@ -28,15 +29,21 @@ def parse(path):
                 continue
             series = m.group("series").strip()
             known = int(m.group("known"))
-            data.setdefault(series, {})[known] = (float(m.group("t")), float(m.group("s")))
+            cell = (float(m.group("t")), float(m.group("s")))
+            # Runs that reached the milestone and run count, when the node printed them
+            if m.group("k") is not None:
+                cell += (int(m.group("k")), int(m.group("n")))
+            data.setdefault(series, {})[known] = cell
     return data
 
 
 def fmt_cell(cell):
     if cell is None:
         return "    NA    "
-    t, s = cell
-    return f"{t:5.2f} ± {s:4.2f}"
+    text = f"{cell[0]:5.2f} ± {cell[1]:.2f}"
+    if len(cell) == 4:
+        text += f" ({cell[2]}/{cell[3]})"
+    return text
 
 
 def render(data):

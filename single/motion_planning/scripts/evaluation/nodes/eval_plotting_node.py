@@ -2,7 +2,6 @@
 
 import csv
 import datetime
-import functools
 import os
 import re
 import shutil
@@ -25,6 +24,13 @@ def first_crossing(unknown, x, y):
                 return x[0]
             return x[i - 1] + (unknown[i - 1] - y) * (x[i] - x[i - 1]) / (unknown[i - 1] - u)
     return np.nan
+
+
+def milestone_stats(curves, y):
+    # Each run's own first crossing of y; mean and sd over the runs that reach it, the count that reach it, the run count
+    times = np.array([first_crossing(unknown, x, y) for unknown, x in curves])
+    reached = times[~np.isnan(times)]
+    return np.mean(reached), np.std(reached), len(reached), len(curves)
 
 
 class EvalPlotting(object):
@@ -359,7 +365,6 @@ class EvalPlotting(object):
             x = means['RosTime']
             unit = "s"
             self._ms_xmax = max(getattr(self, '_ms_xmax', 0.0), float(x[-1]))
-            x_minutes = np.divide(means['RosTime'], 60.0)
 
             # Plot series ends
             early_stops = []
@@ -425,48 +430,20 @@ class EvalPlotting(object):
                 #axes[0, 1].set_ylim(0, 1)
                 axes[0, 1].set_ylim(0, 100)
 
-                # Unreached milestone gives nan
-                interp_function = functools.partial(first_crossing, unknown, x_minutes)
-                std_interp_function_1 = functools.partial(first_crossing,
-                                                          unknown - 100 * std_devs['UnknownVoxels'], x_minutes)
-                std_interp_function_2 = functools.partial(first_crossing,
-                                                          unknown + 100 * std_devs['UnknownVoxels'], x_minutes)
-                y_value_25 = 75
-                y_value_50 = 50
-                y_value_95 = 5
-                x_value_25 = interp_function(y_value_25)
-                x_std_value_25 = np.max([
-                    np.fabs(x_value_25 - std_interp_function_1(y_value_25)),
-                    np.fabs(x_value_25 - std_interp_function_2(y_value_25))
-                ])
-                x_value_50 = interp_function(y_value_50)
-                x_std_value_50 = np.max([
-                    np.fabs(x_value_50 - std_interp_function_1(y_value_50)),
-                    np.fabs(x_value_50 - std_interp_function_2(y_value_50))
-                ])
-                y_value_75 = 25
-                x_value_75 = interp_function(y_value_75)
-                x_std_value_75 = np.max([
-                    np.fabs(x_value_75 - std_interp_function_1(y_value_75)),
-                    np.fabs(x_value_75 - std_interp_function_2(y_value_75))
-                ])
-                self.report(
-                    f"{series}: Timing corresponding to Known voxels = {100 - y_value_25}% is time = {x_value_25:.2f} +/- {x_std_value_25:.2f} minutes."
-                )
-                self.report(
-                    f"{series}: Timing corresponding to Known voxels = {100 - y_value_50}% is time = {x_value_50:.2f} +/- {x_std_value_50:.2f} minutes."
-                )
-                self.report(
-                    f"{series}: Timing corresponding to Known voxels = {100 - y_value_75}% is time = {x_value_75:.2f} +/- {x_std_value_75:.2f} minutes."
-                )
+                # Per-run unknown curves, same compensation, on each run's own time in minutes
+                curves = []
+                for dataset in voxblox_data:
+                    run_unknown = (np.array(dataset['UnknownVoxels'], dtype=float) -
+                                   self.unobservable_points_pct) / (1.0 - self.unobservable_points_pct)
+                    curves.append((100 * np.maximum(run_unknown, 0.0),
+                                   np.array(dataset['RosTime'], dtype=float) / 60.0))
+                y_values = [75, 50, 25]
                 if series != "RH-NBVP" and series != "JS - RH-NBVP" and series != "SS - RH-NBVP":
-                    x_value_95 = interp_function(y_value_95)
-                    x_std_value_95 = np.max([
-                        np.fabs(x_value_95 - std_interp_function_1(y_value_95)),
-                        np.fabs(x_value_95 - std_interp_function_2(y_value_95))
-                    ])
+                    y_values.append(5)
+                for y_value in y_values:
+                    x_value, x_std_value, reached, n_runs = milestone_stats(curves, y_value)
                     self.report(
-                        f"{series}: Timing corresponding to Known voxels = {100 - y_value_95}% is time = {x_value_95:.2f} +/- {x_std_value_95:.2f} minutes."
+                        f"{series}: Timing corresponding to Known voxels = {100 - y_value}% is time = {x_value:.2f} +/- {x_std_value:.2f} minutes. ({reached} of {n_runs} reached)"
                     )
                 self.report(
                     f"{series}: Final coverage = {100 - unknown[-1]:.2f} +/- {100 * std_devs['UnknownVoxels'][-1]:.2f}%."
@@ -485,46 +462,14 @@ class EvalPlotting(object):
                 axes[0, 1].set_ylabel('Unexplored Map Volume [%]')
                 axes[0, 1].set_ylim(0, 100)
 
-                interp_function = functools.partial(first_crossing, unknown, x_minutes)
-                std_interp_function_1 = functools.partial(first_crossing, unknown - std_deviations, x_minutes)
-                std_interp_function_2 = functools.partial(first_crossing, unknown + std_deviations, x_minutes)
-                y_value_25 = 75
-                y_value_50 = 50
-                y_value_95 = 5
-                x_value_25 = interp_function(y_value_25)
-                x_std_value_25 = np.max([
-                    np.fabs(x_value_25 - std_interp_function_1(y_value_25)),
-                    np.fabs(x_value_25 - std_interp_function_2(y_value_25))
-                ])
-                x_value_50 = interp_function(y_value_50)
-                x_std_value_50 = np.max([
-                    np.fabs(x_value_50 - std_interp_function_1(y_value_50)),
-                    np.fabs(x_value_50 - std_interp_function_2(y_value_50))
-                ])
-                self.report(
-                    f"{series}: Timing corresponding to Known voxels = {100 - y_value_25}% is time = {x_value_25:.2f} +/- {x_std_value_25:.2f} minutes."
-                )
-                self.report(
-                    f"{series}: Timing corresponding to Known voxels = {100 - y_value_50}% is time = {x_value_50:.2f} +/- {x_std_value_50:.2f} minutes."
-                )
-                y_value_75 = 25
-                x_value_75 = interp_function(y_value_75)
-                x_std_value_75 = np.max([
-                    np.fabs(x_value_75 - std_interp_function_1(y_value_75)),
-                    np.fabs(x_value_75 - std_interp_function_2(y_value_75))
-                ])
-                self.report(
-                    f"{series}: Timing corresponding to Known voxels = {100 - y_value_75}% is time = {x_value_75:.2f} +/- {x_std_value_75:.2f} minutes."
-                )
-                #if series != "RH-NBVP":
-                x_value_95 = interp_function(y_value_95)
-                x_std_value_95 = np.max([
-                    np.fabs(x_value_95 - std_interp_function_1(y_value_95)),
-                    np.fabs(x_value_95 - std_interp_function_2(y_value_95))
-                ])
-                self.report(
-                    f"{series}: Timing corresponding to Known voxels = {100 - y_value_95}% is time = {x_value_95:.2f} +/- {x_std_value_95:.2f} minutes."
-                )
+                # Per-run unexplored volume curves, on each run's own time in minutes
+                curves = [(100 * (1 - np.array(dataset['Volume'], dtype=float) / self.map_volume),
+                           np.array(dataset['RosTime'], dtype=float) / 60.0) for dataset in voxblox_data]
+                for y_value in [75, 50, 25, 5]:
+                    x_value, x_std_value, reached, n_runs = milestone_stats(curves, y_value)
+                    self.report(
+                        f"{series}: Timing corresponding to Known voxels = {100 - y_value}% is time = {x_value:.2f} +/- {x_std_value:.2f} minutes. ({reached} of {n_runs} reached)"
+                    )
                 self.report(
                     f"{series}: Final coverage = {100 - unknown[-1]:.2f} +/- {std_deviations[-1]:.2f}%."
                 )
