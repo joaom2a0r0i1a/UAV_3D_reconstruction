@@ -30,10 +30,7 @@ struct KernelParams {
 
 namespace gpuray {
 
-struct ParentCameraConfig {
-    int   p_width, p_height;
-    float fx, fy, cx, cy;
-};
+using ParentCameraConfig = ::ParentCameraConfig;
 
 struct RotationRows {
     float3 r0, r1, r2;

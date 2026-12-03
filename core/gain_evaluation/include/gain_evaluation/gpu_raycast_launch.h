@@ -29,6 +29,22 @@ static inline int angular_bins(float span, float step) {
 }
 
 typedef struct {
+    int   p_width, p_height;
+    float fx, fy, cx, cy;
+} ParentCameraConfig;
+
+static inline ParentCameraConfig derive_camera_config(float gain_range, float voxel_size, float fov_y_rad, float fov_p_rad) {
+    ParentCameraConfig cam;
+    cam.p_width  = ceil((2.0f * gain_range * tanf(fov_y_rad * 0.5f)) / voxel_size);
+    cam.p_height = ceil((2.0f * gain_range * tanf(fov_p_rad * 0.5f)) / voxel_size);
+    cam.fx = (cam.p_width  / 2.0f) / tanf(fov_y_rad * 0.5f);
+    cam.fy = (cam.p_height / 2.0f) / tanf(fov_p_rad * 0.5f);
+    cam.cx = cam.p_width  / 2.0f;
+    cam.cy = cam.p_height / 2.0f;
+    return cam;
+}
+
+typedef struct {
     float x, y, z;
 } GpuVec3;
 

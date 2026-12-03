@@ -91,7 +91,11 @@ inline uint64_t GainEvaluator::pack_index(int x, int y, int z) {
            ((uint64_t)(z & kPackAxisMask));
 }
 
-static inline float unknownVoxelGain(float r, float dr, float dtheta_rad, float sin_phi, float dphi_rad) {
+static inline int voxel_flat_index(int ix, int iy, int iz, int dim_x, int dim_y) {
+    return iz * (dim_x * dim_y) + iy * dim_x + ix;
+}
+
+static inline float ray_segment_gain(float r, float dr, float dtheta_rad, float sin_phi, float dphi_rad) {
     float term1 = 2.0f * r * r * dr;
     float term2 = (dr * dr * dr) / kGainCubicDiv;
     return (term1 + term2) * dtheta_rad * sin_phi * sinf(dphi_rad * 0.5f);
@@ -286,7 +290,7 @@ std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eige
             int gz = std::floor((p.z() - oz) * voxel_size_inv_);
 
             if (gx >= 0 && gx < dx && gy >= 0 && gy < dy && gz >= 0 && gz < dz) {
-                int flat_idx = gz * (dx * dy) + gy * dx + gx;
+                int flat_idx = voxel_flat_index(gx, gy, gz, dx, dy);
 
                 if (voxel.distance <= voxel_size_) {
                     grid[flat_idx] = V_OCCUPIED;
@@ -333,7 +337,7 @@ sensor_msgs::PointCloud2 GainEvaluator::visualizeGpuMap(const std::vector<uint8_
     for (int z = 0; z < dim.z(); ++z) {
         for (int y = 0; y < dim.y(); ++y) {
             for (int x = 0; x < dim.x(); ++x) {
-                int idx = z * (dim.x() * dim.y()) + y * dim.x() + x;
+                int idx = voxel_flat_index(x, y, z, dim.x(), dim.y());
                 uint8_t val = map[idx];
 
                 if (val != V_OCCUPIED) {
@@ -505,7 +509,7 @@ std::pair<double, double> GainEvaluator::computeGainCPU_FlatMap(const std::vecto
                 if (ix >= 0 && ix < cached_dim_.x() &&
                     iy >= 0 && iy < cached_dim_.y() &&
                     iz >= 0 && iz < cached_dim_.z()) {
-                    int idx = iz * cached_dim_.x() * cached_dim_.y() + iy * cached_dim_.x() + ix;
+                    int idx = voxel_flat_index(ix, iy, iz, cached_dim_.x(), cached_dim_.y());
                     uint8_t val = flat_map[idx];
 
                     if (val == V_OCCUPIED) {
@@ -515,7 +519,7 @@ std::pair<double, double> GainEvaluator::computeGainCPU_FlatMap(const std::vecto
                         if (t_exit > t) {
                             float dr = (t_exit - t) * voxel_size_;
                             float r = t * voxel_size_;
-                            ray_gain += unknownVoxelGain(r, dr, dtheta_rad, sin_phi, dphi_rad);
+                            ray_gain += ray_segment_gain(r, dr, dtheta_rad, sin_phi, dphi_rad);
                         }
                     }
                 }
@@ -892,7 +896,7 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
             float max_t = r_max_ / voxel_size_;
             while (t < max_t) {
                 if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y && iz >= 0 && iz < dim_z) {
-                    int flat_idx = iz * (dim_x * dim_y) + iy * dim_x + ix;
+                    int flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
                     uint8_t global_val = flat_map[flat_idx];
                     if (global_val == V_OCCUPIED) {
                         break;
@@ -910,7 +914,7 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
                             float dt = t_exit - t;
                             float dr = dt * voxel_size_;
                             float r = t * voxel_size_;
-                            ray_gain += unknownVoxelGain(r, dr, dtheta_rad, sin_phi, dphi_rad);
+                            ray_gain += ray_segment_gain(r, dr, dtheta_rad, sin_phi, dphi_rad);
                         }
                     }
                 }
@@ -952,18 +956,9 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
 std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& pose, const std::vector<uint8_t>& flat_map, const std::vector<float>& parent_R) {
     float dr = voxel_size_;
     float r_max = r_max_;
-    float fov_y = fov_y_rad_;
-    float fov_p = fov_p_rad_;
+    ParentCameraConfig cam = derive_camera_config(r_max_, voxel_size_, fov_y_rad_, fov_p_rad_);
 
-    int p_width = ceil((2.0f * r_max_ * tanf(fov_y_rad_ * 0.5f)) / voxel_size_);
-    int p_height = ceil((2.0f * r_max_ * tanf(fov_p_rad_ * 0.5f)) / voxel_size_);
-
-    float fx = (p_width / 2.0f) / tanf(fov_y * 0.5f);
-    float fy = (p_height / 2.0f) / tanf(fov_p * 0.5f);
-    float cx = p_width / 2.0f;
-    float cy = p_height / 2.0f;
-
-    std::vector<float> cpu_buffer(p_width * p_height);
+    std::vector<float> cpu_buffer(cam.p_width * cam.p_height);
 
     float r0x = parent_R[0], r0y = parent_R[1], r0z = parent_R[2];
     float r1x = parent_R[3], r1y = parent_R[4], r1z = parent_R[5];
@@ -980,12 +975,12 @@ std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& p
     float pos_y = (float)pose[1];
     float pos_z = (float)pose[2];
 
-    for (int v = 0; v < p_height; ++v) {
-        for (int u = 0; u < p_width; ++u) {
-            int global_ray_idx = v * p_width + u;
+    for (int v = 0; v < cam.p_height; ++v) {
+        for (int u = 0; u < cam.p_width; ++u) {
+            int global_ray_idx = v * cam.p_width + u;
 
-            float x_cam = (u - cx) / fx;
-            float y_cam = (v - cy) / fy;
+            float x_cam = (u - cam.cx) / cam.fx;
+            float y_cam = (v - cam.cy) / cam.fy;
             float z_cam = 1.0f;
 
             float dir_x = x_cam * r0x + y_cam * r1x + z_cam * r2x;
@@ -1024,7 +1019,7 @@ std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& p
 
             while (t < max_t_vox) {
                 if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y && iz >= 0 && iz < dim_z) {
-                    int flat_idx = iz * (dim_x * dim_y) + iy * dim_x + ix;
+                    int flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
 
                     uint8_t val = flat_map[flat_idx];
 

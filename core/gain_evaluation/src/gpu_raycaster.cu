@@ -38,18 +38,6 @@ static KernelParams make_kernel_params(float voxel_size, float gain_range,
     return params;
 }
 
-static gpuray::ParentCameraConfig derive_camera_config(float gain_range, float voxel_size,
-                                                       const KernelParams& params) {
-    gpuray::ParentCameraConfig cam;
-    cam.p_width  = ceil((2.0f * gain_range * tanf(params.fov_y_rad * 0.5f)) / voxel_size);
-    cam.p_height = ceil((2.0f * gain_range * tanf(params.fov_p_rad * 0.5f)) / voxel_size);
-    cam.fx = (cam.p_width  / 2.0f) / tanf(params.fov_y_rad * 0.5f);
-    cam.fy = (cam.p_height / 2.0f) / tanf(params.fov_p_rad * 0.5f);
-    cam.cx = cam.p_width  / 2.0f;
-    cam.cy = cam.p_height / 2.0f;
-    return cam;
-}
-
 __device__ inline void pick_yaw_window(const float* s_yaw_gains, const KernelParams& params,
                                        const float* fixed_yaw, int candidate,
                                        float* out_gain, float* out_center) {
@@ -461,7 +449,7 @@ static void teardown_multi_ancestor_marginal(
 extern "C" void launch_marginal_gain(GpuMap map, GpuVec3 cand, GpuAncestors ancestors_in,
                                      GpuResult out, GpuSensor cfg) {
     KernelParams params = params_of(cfg);
-    gpuray::ParentCameraConfig cam = derive_camera_config(cfg.gain_range, cfg.voxel_size, params);
+    gpuray::ParentCameraConfig cam = derive_camera_config(cfg.gain_range, cfg.voxel_size, params.fov_y_rad, params.fov_p_rad);
 
     MapContext m;
     float3* d_cand_pos;
@@ -480,7 +468,7 @@ extern "C" void launch_marginal_gain(GpuMap map, GpuVec3 cand, GpuAncestors ance
 extern "C" void launch_marginal_gain_fixed(GpuMap map, GpuVec3 cand, GpuAncestors ancestors_in,
                                            GpuResult out, GpuSensor cfg, float fixed_yaw) {
     KernelParams params = params_of(cfg);
-    gpuray::ParentCameraConfig cam = derive_camera_config(cfg.gain_range, cfg.voxel_size, params);
+    gpuray::ParentCameraConfig cam = derive_camera_config(cfg.gain_range, cfg.voxel_size, params.fov_y_rad, params.fov_p_rad);
 
     MapContext m;
     float3* d_cand_pos;
@@ -571,7 +559,7 @@ extern "C" void launch_marginal_gain_batch_fused(GpuMap map, GpuCandidates cands
                                                  const float* fixed_yaws,
                                                  float* d_pool, const int* out_slot) {
     KernelParams params = params_of(cfg);
-    gpuray::ParentCameraConfig cam = derive_camera_config(cfg.gain_range, cfg.voxel_size, params);
+    gpuray::ParentCameraConfig cam = derive_camera_config(cfg.gain_range, cfg.voxel_size, params.fov_y_rad, params.fov_p_rad);
 
     MapContext m;
     BatchDeviceMem mem;
@@ -602,7 +590,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
                                                  const float* fixed_yaws,
                                                  float* d_pool, const int* out_slot) {
     KernelParams params = params_of(cfg);
-    gpuray::ParentCameraConfig cam = derive_camera_config(cfg.gain_range, cfg.voxel_size, params);
+    gpuray::ParentCameraConfig cam = derive_camera_config(cfg.gain_range, cfg.voxel_size, params.fov_y_rad, params.fov_p_rad);
 
     MapContext m;
     BatchDeviceMem mem;
