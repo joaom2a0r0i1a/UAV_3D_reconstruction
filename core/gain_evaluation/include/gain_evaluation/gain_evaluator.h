@@ -27,6 +27,10 @@
 bool loadEnvironmentRegion(const ros::NodeHandle& nh, const std::string& region,
                            float& min_x, float& max_x, float& min_y, float& max_y, float& min_z, float& max_z);
 
+inline float snapToVoxelGrid(float coord, float voxel_size) {
+    return std::floor(coord * (1.0f / voxel_size)) * voxel_size;
+}
+
 enum VoxelStatus {kUnknown = 0, kOccupied, kFree};
 
 class GainEvaluator {

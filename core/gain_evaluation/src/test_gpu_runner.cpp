@@ -233,6 +233,19 @@ static void verify_against_reference(uint8_t* d_map, const Batch& b, int N) {
     printf("fixed-yaw launcher parity: max|fixed(opt yaw) - optimize| = %.2e   (expect ~0, same window)\n", mFixed);
 }
 
+static void check_snap_to_grid() {
+    const float voxels[] = {0.1f, 0.2f, 0.25f};
+    const float coords[] = {-17.13f, -12.07f, 0.0f, 0.05f, 3.3f, 14.5f};
+    float worst = 0.0f;
+    for (float vs : voxels) {
+        for (float c : coords) {
+            float s = snapToVoxelGrid(c, vs);
+            worst = std::max(worst, std::fabs(s - std::nearbyint(s / vs) * vs));
+        }
+    }
+    printf("snap-to-grid: max|origin - k*voxel| = %.2e (limit 1e-9)\n", worst);
+}
+
 static void run_cpucheck(int N) {
     ros::NodeHandle nh("~");
     GainEvaluator ev(nh);
@@ -502,7 +515,13 @@ int main(int argc, char** argv) {
         printf("verify: N=%d candidates (pooled synthetic), per=%zu\n", N, b.per());
         verify_against_reference(d_map, b, N);
         wrapper_cuda_free(d_map);
+        check_snap_to_grid();
         return 0;
+    }
+
+    if (argc >= 2 && strncmp(argv[1], "--", 2) == 0) {
+        fprintf(stderr, "usage: gpu_tester [nc [max_depth [grid]]] | --verify [N] | --cpucheck [N] | --refcheck | --batchcheck\n");
+        return 2;
     }
 
     int nc = (argc > 1) ? atoi(argv[1]) : 500000;

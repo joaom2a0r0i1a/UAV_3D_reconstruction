@@ -243,9 +243,9 @@ void GainEvaluator::getVoxelCenter(Eigen::Vector3d* center, const Eigen::Vector3
 }
 
 std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eigen::Vector3i& dim_out) {
-    double ox = std::floor(min_x_ * voxel_size_inv_) * voxel_size_;
-    double oy = std::floor(min_y_ * voxel_size_inv_) * voxel_size_;
-    double oz = std::floor(min_z_ * voxel_size_inv_) * voxel_size_;
+    double ox = snapToVoxelGrid(min_x_, voxel_size_);
+    double oy = snapToVoxelGrid(min_y_, voxel_size_);
+    double oz = snapToVoxelGrid(min_z_, voxel_size_);
 
     int dx = std::ceil((max_x_ - ox) * voxel_size_inv_);
     int dy = std::ceil((max_y_ - oy) * voxel_size_inv_);
