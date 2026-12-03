@@ -368,9 +368,11 @@ int main(int argc, char** argv) {
     std::map<rrt_star::Node*, double> g_sp_cpu, g_abs_cpu, g_exact;
     const bool one_parent_only = true;
     const bool commit_observed = true;
+    const bool sp_commit_observed = false;
+    const bool exact_one_parent_only = false;
     for (rrt_star::Node* n : by_depth) {
-        g_sp_cpu[n] = ev.computeMarginalGainCPU_AllAncestors(flat, n, n->point[3], one_parent_only, !commit_observed).first;
-        g_exact[n] = ev.computeMarginalGainCPU_AllAncestors(flat, n, n->point[3], !one_parent_only, commit_observed).first;
+        g_sp_cpu[n] = ev.computeMarginalGainCPU_AllAncestors(flat, n, n->point[3], one_parent_only, sp_commit_observed).first;
+        g_exact[n] = ev.computeMarginalGainCPU_AllAncestors(flat, n, n->point[3], exact_one_parent_only, commit_observed).first;
         g_abs_cpu[n] = ev.computeGainCPU_FlatMap(flat, n->point, n->point[3]).first;
     }
 

@@ -337,13 +337,14 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
     DepthContext dc = makeDepthContext(nodes);
     std::unordered_map<rrt_star::Node*, double> g1p_of, gall_of;
     const bool commit_observed = true;
+    const bool gall_one_parent_only = false;
     clearObserved(dc);
     for (rrt_star::Node* nd : dc.depth_nodes) {
         g1p_of[nd] = seg.computeMarginalGainCPU_AllAncestors(flat_map, nd, optimize_yaw ? NAN : nd->point[3], one_parent_only, commit_observed).first;
     }
     clearObserved(dc);
     for (rrt_star::Node* nd : dc.depth_nodes) {
-        gall_of[nd] = seg.computeMarginalGainCPU_AllAncestors(flat_map, nd, optimize_yaw ? NAN : nd->point[3], !one_parent_only, commit_observed).first;
+        gall_of[nd] = seg.computeMarginalGainCPU_AllAncestors(flat_map, nd, optimize_yaw ? NAN : nd->point[3], gall_one_parent_only, commit_observed).first;
     }
     std::vector<double> g_g1p_cpu(n), g_gall_cpu(n);
     for (size_t i = 0; i < n; ++i) {
