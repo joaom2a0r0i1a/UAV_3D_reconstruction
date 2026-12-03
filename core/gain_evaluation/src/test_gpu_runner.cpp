@@ -42,10 +42,10 @@ static void synthesize(Batch& b, int nc, int max_depth, int D) {
 
     std::mt19937 rng(12345);
     size_t ncells = (size_t)D * D * D;
-    b.map.assign(ncells, 2);
+    b.map.assign(ncells, V_UNKNOWN);
     std::uniform_int_distribution<size_t> cell(0, ncells - 1);
     for (size_t i = 0; i < ncells / 40; ++i) {
-        b.map[cell(rng)] = 1;
+        b.map[cell(rng)] = V_OCCUPIED;
     }
 
     const float c = D * b.voxel * 0.5f;
@@ -245,21 +245,21 @@ static void run_cpucheck(int N) {
 
     Eigen::Vector3d origin(-6.0, -6.0, -1.0);
     Eigen::Vector3i dims(dim, dim, dim);
-    std::vector<uint8_t> flat((size_t)dim * dim * dim, 2);
+    std::vector<uint8_t> flat((size_t)dim * dim * dim, V_UNKNOWN);
     for (int z = 0; z < dim; ++z) {
         for (int y = 0; y < dim; ++y) {
             for (int x = 0; x < dim; ++x) {
                 size_t i = (size_t)z * dim * dim + (size_t)y * dim + x;
                 uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)z * 83492791u);
                 h &= 0x7fffffffu;
-                uint8_t v = 2;
+                uint8_t v = V_UNKNOWN;
                 if (h % 7 == 0) {
-                    v = 1;
+                    v = V_OCCUPIED;
                 } else if (h % 3 == 0) {
-                    v = 0;
+                    v = V_FREE;
                 }
                 flat[i] = v;
-                if (v == 2) {
+                if (v == V_UNKNOWN) {
                     continue;
                 }
                 voxblox::Point p((float)(origin.x() + (x + 0.5) * vs),
@@ -268,7 +268,7 @@ static void run_cpucheck(int N) {
                 auto block = layer.allocateBlockPtrByCoordinates(p);
                 voxblox::TsdfVoxel* voxel = block->getVoxelPtrByCoordinates(p);
                 voxel->weight   = 1.0f;
-                voxel->distance = (v == 1) ? 0.0f : (2.0f * vs);
+                voxel->distance = (v == V_OCCUPIED) ? 0.0f : (2.0f * vs);
             }
         }
     }
@@ -318,16 +318,16 @@ static void run_refcheck() {
     ev.setTsdfLayer(&layer);
     Eigen::Vector3d origin(-6.0, -6.0, -1.0);
     Eigen::Vector3i dims(dim, dim, dim);
-    std::vector<uint8_t> flat((size_t)dim * dim * dim, 2);
+    std::vector<uint8_t> flat((size_t)dim * dim * dim, V_UNKNOWN);
     for (int z = 0; z < dim; ++z) {
         for (int y = 0; y < dim; ++y) {
             for (int x = 0; x < dim; ++x) {
                 size_t i = (size_t)z * dim * dim + (size_t)y * dim + x;
                 uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)z * 83492791u);
                 if ((h & 0x7fffffffu) % 7 == 0) {
-                    flat[i] = 1;
+                    flat[i] = V_OCCUPIED;
                 } else if ((h & 0x7fffffffu) % 3 == 0) {
-                    flat[i] = 0;
+                    flat[i] = V_FREE;
                 }
             }
         }
@@ -386,16 +386,16 @@ static void run_batchcheck() {
     ev.setTsdfLayer(&layer);
     Eigen::Vector3d origin(-6.0, -6.0, -1.0);
     Eigen::Vector3i dims(dim, dim, dim);
-    std::vector<uint8_t> flat((size_t)dim * dim * dim, 2);
+    std::vector<uint8_t> flat((size_t)dim * dim * dim, V_UNKNOWN);
     for (int z = 0; z < dim; ++z) {
         for (int y = 0; y < dim; ++y) {
             for (int x = 0; x < dim; ++x) {
                 size_t i = (size_t)z * dim * dim + (size_t)y * dim + x;
                 uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)z * 83492791u);
                 if ((h & 0x7fffffffu) % 7 == 0) {
-                    flat[i] = 1;
+                    flat[i] = V_OCCUPIED;
                 } else if ((h & 0x7fffffffu) % 3 == 0) {
-                    flat[i] = 0;
+                    flat[i] = V_FREE;
                 }
             }
         }

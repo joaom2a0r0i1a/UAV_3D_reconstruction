@@ -11,9 +11,7 @@
 #define SPLIT_CHUNK_CANDIDATES 128
 
 static void set_angular_resolution(KernelParams& params, float voxel_size, float gain_range) {
-    int bins = (int)floorf(180.0f * (gain_range / 5.0f) * (0.2f / voxel_size) + 1e-3f);
-    if (bins < 1) bins = 1;
-    if (bins > THETA_BINS_MAX) bins = THETA_BINS_MAX;
+    int bins = theta_bins_for(gain_range, voxel_size);
 
     params.theta_bins = bins;
     params.dtheta_rad = 2.0f * CUDART_PI_F / bins;

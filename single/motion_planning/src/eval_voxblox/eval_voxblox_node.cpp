@@ -22,6 +22,9 @@
 
 namespace evaluate {
 
+const voxblox::Color kUnknownColor(128, 128, 128);
+const voxblox::Color kMaxErrorColor(255, 0, 0);
+
 class EvaluationNode {
   public:
     EvaluationNode(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private);
@@ -374,7 +377,7 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
                                        nanoflann::SearchParameters(10));
 
                 if (out_dist_sqr > truncation_distance * truncation_distance) {
-                    voxel.color = voxblox::Color(128, 128, 128);
+                    voxel.color = kUnknownColor;
                     continue;
                 }
 
@@ -385,13 +388,13 @@ std::string EvaluationNode::evaluateSingle(std::string map_name,
                 float weight = 0.0;
                 if (!interpolator->getNearestDistanceAndWeight(point, &distance,
                                                                &weight)) {
-                    voxel.color = voxblox::Color(128, 128, 128);
+                    voxel.color = kUnknownColor;
                 } else if (weight <= min_weight) {
-                    voxel.color = voxblox::Color(128, 128, 128);
+                    voxel.color = kUnknownColor;
                 } else {
                     interpolator->getDistance(point, &distance, interpolate);
                     if (distance >= truncation_distance) {
-                        voxel.color = voxblox::Color(255, 0, 0);
+                        voxel.color = kMaxErrorColor;
                     } else {
                         double frac = std::abs(distance) / truncation_distance;
                         double r = std::min((frac - 0.5) * 2.0 + 1.0, 1.0) * 255;

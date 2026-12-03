@@ -17,8 +17,6 @@
 
 namespace {
 
-constexpr uint8_t V_FREE = 0, V_OCCUPIED = 1, V_UNKNOWN = 2;
-
 struct Args {
     std::string map_path, out_dir;
     double rx = 10.924, ry = -7.026, rz = 1.209, ryaw = -1.823;

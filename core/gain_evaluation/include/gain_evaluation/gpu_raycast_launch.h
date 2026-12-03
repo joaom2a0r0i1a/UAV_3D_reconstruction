@@ -1,8 +1,27 @@
 #ifndef GPU_RAYCAST_LAUNCH_H
 #define GPU_RAYCAST_LAUNCH_H
 
+#include <math.h>
 #include <stdint.h>
 #include <stddef.h>
+
+#define V_FREE     0
+#define V_OCCUPIED 1
+#define V_UNKNOWN  2
+
+#define THETA_BINS_MAX 640
+
+static const int   kAnchorBins   = 180;
+static const float kAnchorRange  = 5.0f;
+static const float kAnchorVoxel  = 0.2f;
+static const float kGainCubicDiv = 6.0f;
+
+static inline int theta_bins_for(float gain_range, float voxel_size) {
+    int bins = (int)floorf(kAnchorBins * (gain_range / kAnchorRange) * (kAnchorVoxel / voxel_size) + 1e-3f);
+    if (bins < 1) bins = 1;
+    if (bins > THETA_BINS_MAX) bins = THETA_BINS_MAX;
+    return bins;
+}
 
 static inline int angular_bins(float span, float step) {
     int n = (int)(span / step + 1e-3f);

@@ -22,6 +22,8 @@
 #include <ros/ros.h>
 #include <multiagent_collision_check/multiagent_collision_checker.h>
 
+static constexpr double kParallelEps = 1e-12;
+
 bool multiagent::isInCollision(const Eigen::Vector4d& start, const Eigen::Vector4d& end,
                                const double safety_radius,
                                const std::vector<std::vector<Eigen::Vector3d>*>& agent_paths) {
@@ -92,7 +94,7 @@ double multiagent::closestDistanceBetweenSegments(const Eigen::Vector3d& start1,
 
     const double denominator = length1_squared * length2_squared - directions_dot * directions_dot;
     double fraction1 = 0.0;
-    if (denominator > 1e-12 * length1_squared * length2_squared) {
+    if (denominator > kParallelEps * length1_squared * length2_squared) {
         fraction1 = (directions_dot * offset_along2 - length2_squared * offset_along1) / denominator;
     }
     fraction1 = clampFraction(fraction1);

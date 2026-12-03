@@ -81,15 +81,19 @@ GainEvaluator::~GainEvaluator() {
     }
 }
 
+static constexpr int kPackBitsPerAxis = 21;
+static constexpr int kPackAxisMask = (1 << kPackBitsPerAxis) - 1;
+static constexpr double kMinObservedWeight = 1e-6;
+
 inline uint64_t GainEvaluator::pack_index(int x, int y, int z) {
-    return ((uint64_t)(x & 0x1FFFFF) << 42) |
-           ((uint64_t)(y & 0x1FFFFF) << 21) |
-           ((uint64_t)(z & 0x1FFFFF));
+    return ((uint64_t)(x & kPackAxisMask) << (2 * kPackBitsPerAxis)) |
+           ((uint64_t)(y & kPackAxisMask) << kPackBitsPerAxis) |
+           ((uint64_t)(z & kPackAxisMask));
 }
 
 static inline float unknownVoxelGain(float r, float dr, float dtheta_rad, float sin_phi, float dphi_rad) {
     float term1 = 2.0f * r * r * dr;
-    float term2 = (dr * dr * dr) / 6.0f;
+    float term2 = (dr * dr * dr) / kGainCubicDiv;
     return (term1 + term2) * dtheta_rad * sin_phi * sinf(dphi_rad * 0.5f);
 }
 
@@ -110,13 +114,7 @@ GpuSensor GainEvaluator::gpuSensor() const {
 }
 
 void GainEvaluator::angularResolution(float& dtheta_rad, float& dphi_rad, int& theta_bins) const {
-    int bins = (int)floorf(180.0f * (r_max_ / 5.0f) * (0.2f / voxel_size_) + 1e-3f);
-    if (bins < 1) {
-        bins = 1;
-    }
-    if (bins > 640) {
-        bins = 640;
-    }
+    int bins = theta_bins_for(r_max_, voxel_size_);
 
     theta_bins = bins;
     dtheta_rad = 2.0f * (float)M_PI / bins;
@@ -223,7 +221,7 @@ VoxelStatus GainEvaluator::getVoxelStatus(const Eigen::Vector3d& position) const
     if (voxel == nullptr) {
         return VoxelStatus::kUnknown;
     }
-    if (voxel->weight < 1e-6) {
+    if (voxel->weight < kMinObservedWeight) {
         return VoxelStatus::kUnknown;
     }
     if (voxel->distance > voxel_size_) {
@@ -257,7 +255,7 @@ std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eige
     origin_out = Eigen::Vector3d(ox, oy, oz);
     dim_out = Eigen::Vector3i(dx, dy, dz);
 
-    std::vector<uint8_t> grid(dx * dy * dz, 2);
+    std::vector<uint8_t> grid(dx * dy * dz, V_UNKNOWN);
 
     voxblox::BlockIndexList blocks;
     tsdf_layer_->getAllAllocatedBlocks(&blocks);
@@ -277,7 +275,7 @@ std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eige
         for (size_t i = 0; i < block.num_voxels(); ++i) {
             const auto& voxel = block.getVoxelByLinearIndex(i);
 
-            if (voxel.weight < 1e-6) {
+            if (voxel.weight < kMinObservedWeight) {
                 continue;
             }
 
@@ -291,9 +289,9 @@ std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eige
                 int flat_idx = gz * (dx * dy) + gy * dx + gx;
 
                 if (voxel.distance <= voxel_size_) {
-                    grid[flat_idx] = 1;
+                    grid[flat_idx] = V_OCCUPIED;
                 } else {
-                    grid[flat_idx] = 0;
+                    grid[flat_idx] = V_FREE;
                 }
             }
         }
@@ -338,7 +336,7 @@ sensor_msgs::PointCloud2 GainEvaluator::visualizeGpuMap(const std::vector<uint8_
                 int idx = z * (dim.x() * dim.y()) + y * dim.x() + x;
                 uint8_t val = map[idx];
 
-                if (val != 1) {
+                if (val != V_OCCUPIED) {
                     continue;
                 }
 
@@ -510,9 +508,9 @@ std::pair<double, double> GainEvaluator::computeGainCPU_FlatMap(const std::vecto
                     int idx = iz * cached_dim_.x() * cached_dim_.y() + iy * cached_dim_.x() + ix;
                     uint8_t val = flat_map[idx];
 
-                    if (val == 1) {
+                    if (val == V_OCCUPIED) {
                         break;
-                    } else if (val == 2) {
+                    } else if (val == V_UNKNOWN) {
                         float t_exit = fminf(fminf(tMaxX, fminf(tMaxY, tMaxZ)), max_t);
                         if (t_exit > t) {
                             float dr = (t_exit - t) * voxel_size_;
@@ -896,9 +894,9 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
                 if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y && iz >= 0 && iz < dim_z) {
                     int flat_idx = iz * (dim_x * dim_y) + iy * dim_x + ix;
                     uint8_t global_val = flat_map[flat_idx];
-                    if (global_val == 1) {
+                    if (global_val == V_OCCUPIED) {
                         break;
-                    } else if (global_val == 2) {
+                    } else if (global_val == V_UNKNOWN) {
                         uint64_t key = pack_index(ix, iy, iz);
                         if (commit_observed) {
                             seen_keys_per_bin[t_idx].push_back(key);
@@ -1030,7 +1028,7 @@ std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& p
 
                     uint8_t val = flat_map[flat_idx];
 
-                    if (val == 1) {
+                    if (val == V_OCCUPIED) {
                         final_depth = t * dr;
                         break;
                     }

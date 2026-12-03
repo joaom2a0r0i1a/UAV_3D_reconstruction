@@ -1,5 +1,7 @@
 #include "cache_nodes/cached_fleet.h"
 
+static constexpr double kTfSettleSec = 0.3;
+
 Cached_fleet::Cached_fleet(ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     : nh_(nh), nh_private_(nh_private), evaluator(nh_private_), voxblox_server_(nh_, nh_private_) {
     ss_best_node = nh_private_.advertiseService("best_node_in", &Cached_fleet::callbackBestNode, this);
@@ -48,7 +50,7 @@ Cached_fleet::Cached_fleet(ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
 }
 
 void Cached_fleet::GetTransformation() {
-    ros::Duration(0.3).sleep();
+    ros::Duration(kTfSettleSec).sleep();
     // external(mrs_lib): getTransform(from, to) takes the source frame first, the reverse of tf2 lookupTransform(target, source)
     auto Message_C_B = transformer_->getTransform(body_frame_id, camera_frame_id, ros::Time(0));
     if (!Message_C_B) {

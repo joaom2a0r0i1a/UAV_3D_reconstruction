@@ -28,7 +28,8 @@ class rrt_star {
 
         std::vector<float> depth_buffer;
 
-        int depth_slot = -1;
+        static constexpr int kNoDepthSlot = -1;
+        int depth_slot = kNoDepthSlot;
         bool depth_in_pool = false;
 
         Node(const Eigen::Vector4d& p);

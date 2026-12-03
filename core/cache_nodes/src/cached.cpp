@@ -1,5 +1,7 @@
 #include "cache_nodes/cached.h"
 
+static constexpr double kTfSettleSec = 0.3;
+
 namespace bg = boost::geometry;
 namespace bgi = boost::geometry::index;
 
@@ -60,7 +62,7 @@ Cached::Cached(ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
 }
 
 void Cached::GetTransformation() {
-    ros::Duration(0.3).sleep();
+    ros::Duration(kTfSettleSec).sleep();
     // external(mrs_lib): getTransform(from, to) takes the source frame first, the reverse of tf2 lookupTransform(target, source)
     auto Message_C_B = transformer_->getTransform(body_frame_id, camera_frame_id, ros::Time(0));
     if (!Message_C_B) {

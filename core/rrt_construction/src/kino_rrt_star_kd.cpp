@@ -1,5 +1,7 @@
 #include "rrt_construction/kino_rrt_star_kd.h"
 
+static constexpr double kSteerHorizonSec = 2.0;
+
 kino_rrt_star::kino_rrt_star() {}
 
 kino_rrt_star::Node::Node(const Eigen::Vector4d& p, const Eigen::Vector3d& v, const Eigen::Vector3d& a)
@@ -140,13 +142,12 @@ void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velo
     double max_velocity_modulus = sqrt(pow(max_velocity, 2) + pow(max_velocity, 2));
     double velocity_sum = 0.0;
     double time = 0.0;
-    double max_time = 2.0;
 
     bool in_heading_tolerance = false;
     bool heading_tolerance = max_heading_velocity * dt;
 
     newTrajectory->parent = fromTrajectory;
-    while (time < max_time) {
+    while (time < kSteerHorizonSec) {
         if (current_velocity.head(2).norm() > max_velocity) {
             current_velocity.head(2) = current_velocity.head(2).normalized() * max_velocity;
             accel[0] = 0;
@@ -217,10 +218,9 @@ void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double m
     double velocity_sum = 0.0;
     double max_velocity_modulus = sqrt(pow(max_velocity, 2) + pow(max_velocity, 2));
     double time = 0.0;
-    double max_time = 2.0;
 
     newTrajectory->parent = fromTrajectory;
-    while (time < max_time) {
+    while (time < kSteerHorizonSec) {
         if (current_velocity.head(2).norm() > max_velocity) {
             current_velocity.head(2) = current_velocity.head(2).normalized() * max_velocity;
             accel[0] = 0;

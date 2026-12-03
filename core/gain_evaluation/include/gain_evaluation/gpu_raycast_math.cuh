@@ -6,11 +6,7 @@
 #include <math.h>
 #include <stdint.h>
 
-#define V_FREE     0
-#define V_OCCUPIED 1
-#define V_UNKNOWN  2
-
-#define THETA_BINS_MAX 640
+#include <gain_evaluation/gpu_raycast_launch.h>
 
 #define MAX_THREADS_PER_BLOCK 512
 
@@ -163,7 +159,6 @@ namespace gpuray {
 
 __device__ __constant__ const float kDirEpsilon     = 1e-9f;
 __device__ __constant__ const float kTDeltaInfinity = 1e30f;
-__device__ __constant__ const float kGainCubicDiv   = 6.0f;
 __device__ __constant__ const int   kMaxDdaSteps    = 8192;
 
 __device__ inline float3 spherical_ray_dir(float theta, float phi) {
