@@ -136,7 +136,7 @@ class RH_NBVP {
     // Gain Evaluation Options
     bool marginal_gain;
     bool optimize_yaw;
-    std::string eval_compute;
+    GainEvaluator::EvalCompute eval_compute;
     bool marginal_split;
     std::string objective_;
 

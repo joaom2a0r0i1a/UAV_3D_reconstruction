@@ -53,16 +53,16 @@ static gpuray::ParentCameraConfig derive_camera_config(float gain_range, float v
 __device__ inline void pick_yaw_window(const float* s_yaw_gains, const KernelParams& params,
                                        const float* fixed_yaw, int candidate,
                                        float* out_gain, float* out_center) {
-    if (fixed_yaw) {
-        float c = fixed_yaw[candidate];
-        *out_center = c;
-        *out_gain   = gpuray::window_gain_at_yaw(s_yaw_gains, params.theta_bins, params.yaw_window_bins,
-                                               params.dtheta_rad, params.fov_y_rad, c);
-    } else {
+    if (optimizes_yaw(fixed_yaw)) {
         float mg;
         int best   = gpuray::best_yaw_start_index(s_yaw_gains, params.theta_bins, params.yaw_window_bins, &mg);
         *out_center = gpuray::yaw_window_center_angle(best, params.dtheta_rad, params.fov_y_rad);
         *out_gain   = mg;
+    } else {
+        float c = fixed_yaw[candidate];
+        *out_center = c;
+        *out_gain   = gpuray::window_gain_at_yaw(s_yaw_gains, params.theta_bins, params.yaw_window_bins,
+                                               params.dtheta_rad, params.fov_y_rad, c);
     }
 }
 

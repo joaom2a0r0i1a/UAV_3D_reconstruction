@@ -317,7 +317,7 @@ int main(int argc, char** argv) {
     GainEvaluator::GainConfig cfg;
     cfg.marginal_gain = true;
     cfg.optimize_yaw = true;
-    cfg.eval_compute = "gpu";
+    cfg.eval_compute = GainEvaluator::EvalCompute::kGpu;
     cfg.marginal_split = false;
     cfg.also_track_absolute = true;
     ROS_INFO("[video_export] evaluating gains (marginal + absolute)...");
@@ -332,7 +332,9 @@ int main(int argc, char** argv) {
 
     std::map<rrt_star::Node*, double> g_sp_db;
     {
-        ev.computeMarginalGainsReference(nodes, false, true);
+        const bool optimize_yaw = false;
+        const bool one_parent_only = true;
+        ev.computeMarginalGainsReference(nodes, optimize_yaw, one_parent_only);
         for (rrt_star::Node* n : nodes) {
             g_sp_db[n] = n->gain;
         }
@@ -364,9 +366,11 @@ int main(int argc, char** argv) {
     std::vector<rrt_star::Node*> by_depth = nodes;
     rrt_star::sortByDepth(by_depth);
     std::map<rrt_star::Node*, double> g_sp_cpu, g_abs_cpu, g_exact;
+    const bool one_parent_only = true;
+    const bool commit_observed = true;
     for (rrt_star::Node* n : by_depth) {
-        g_sp_cpu[n] = ev.computeMarginalGainCPU_AllAncestors(flat, n, n->point[3], true, false).first;
-        g_exact[n] = ev.computeMarginalGainCPU_AllAncestors(flat, n, n->point[3], false, true).first;
+        g_sp_cpu[n] = ev.computeMarginalGainCPU_AllAncestors(flat, n, n->point[3], one_parent_only, !commit_observed).first;
+        g_exact[n] = ev.computeMarginalGainCPU_AllAncestors(flat, n, n->point[3], !one_parent_only, commit_observed).first;
         g_abs_cpu[n] = ev.computeGainCPU_FlatMap(flat, n->point, n->point[3]).first;
     }
 

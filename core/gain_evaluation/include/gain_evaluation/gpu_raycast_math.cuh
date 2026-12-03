@@ -355,11 +355,19 @@ __device__ inline float segment_factor_to_metres(const RayProjection& rp, float 
     return rp.t_visible_start + factor * (rp.t_visible_end - rp.t_visible_start);
 }
 
+__device__ inline bool is_pooled(const int* depth_idx) {
+    return depth_idx != nullptr;
+}
+
+__device__ inline bool optimizes_yaw(const float* fixed_yaw) {
+    return fixed_yaw == nullptr;
+}
+
 __device__ inline ParentFrame ancestor_frame(const AncestorSet& a, int i) {
     ParentFrame p;
     p.pos   = a.positions[i];
     p.R     = {a.R_rows[i * 3 + 0], a.R_rows[i * 3 + 1], a.R_rows[i * 3 + 2]};
-    size_t di = a.depth_idx ? (size_t)a.depth_idx[i] : (size_t)i;
+    size_t di = is_pooled(a.depth_idx) ? (size_t)a.depth_idx[i] : (size_t)i;
     p.depth = a.depth + di * a.cam.p_width * a.cam.p_height;
     p.cam   = a.cam;
     return p;
@@ -372,7 +380,7 @@ __device__ inline AncestorSet ancestors_for(const AncestorBatchDev& ab, int cand
     s.R_rows    = ab.R + (size_t)base * 3;
     s.num       = ab.offsets[candidate + 1] - base;
     s.cam       = ab.cam;
-    if (ab.depth_idx) {
+    if (is_pooled(ab.depth_idx)) {
         s.depth     = ab.depth;
         s.depth_idx = ab.depth_idx + base;
     } else {

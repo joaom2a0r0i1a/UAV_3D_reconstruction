@@ -37,7 +37,9 @@ RH_NBVP::RH_NBVP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     // Gain Evaluation
     param_loader.loadParam("evaluation/marginal_gain", marginal_gain, false);
     param_loader.loadParam("evaluation/optimize_yaw", optimize_yaw, false);
-    param_loader.loadParam("evaluation/compute", eval_compute, std::string("cpu"));
+    std::string eval_compute_name;
+    param_loader.loadParam("evaluation/compute", eval_compute_name, std::string("cpu"));
+    eval_compute = GainEvaluator::evalComputeFromString(eval_compute_name);
     param_loader.loadParam("evaluation/marginal_split", marginal_split, false);
     param_loader.loadParam("evaluation/objective", objective_, std::string("expdecay"));
 
@@ -365,7 +367,7 @@ void RH_NBVP::planStep() {
         auto eval0 = std::chrono::high_resolution_clock::now();
         evaluateGains(gain_nodes);
         eval_ms += std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - eval0).count();
-        if (eval_compute == "gpu" && marginal_gain) {
+        if (eval_compute == GainEvaluator::EvalCompute::kGpu && marginal_gain) {
             kernel_ms += last_marg_kernel_ms_;
         }
         if (do_capture) {

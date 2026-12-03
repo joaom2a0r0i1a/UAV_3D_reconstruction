@@ -368,9 +368,11 @@ static void run_refcheck() {
     }
 
     long flips = 0;
-    double d_fused = ev.checkMarginalBatchedAgainstReference(nodes, true, false, flips).first;
-    double d_split = ev.checkMarginalBatchedAgainstReference(nodes, true, true, flips).first;
-    double d_fixed = ev.checkMarginalBatchedAgainstReference(nodes, false, false, flips).first;
+    const bool optimize_yaw = true;
+    const bool marginal_split = true;
+    double d_fused = ev.checkMarginalBatchedAgainstReference(nodes, optimize_yaw, !marginal_split, flips).first;
+    double d_split = ev.checkMarginalBatchedAgainstReference(nodes, optimize_yaw, marginal_split, flips).first;
+    double d_fixed = ev.checkMarginalBatchedAgainstReference(nodes, !optimize_yaw, !marginal_split, flips).first;
     printf("refcheck: %zu tree nodes | batched-vs-reference max|dGain|:  fused=%.3e  split=%.3e  fixed=%.3e\n",
            nodes.size(), d_fused, d_split, d_fixed);
     printf("          (expect ~1e-5 atomic-order floor; large => reference/fold bug)\n");
@@ -445,15 +447,18 @@ static void run_batchcheck() {
     }
 
     float ms = 0.0f;
+    const bool optimize_yaw = true;
+    const bool marginal_split = false;
+    const bool one_parent_only = false;
     for (auto& kv : levels) {
-        ev.computeMarginalGainsBatched(kv.second, true, false, ms);
+        ev.computeMarginalGainsBatched(kv.second, optimize_yaw, marginal_split, ms);
     }
     std::unordered_map<rrt_star::Node*, double> incr;
     for (rrt_star::Node* nd : nodes) {
         incr[nd] = nd->gain;
     }
 
-    ev.computeMarginalGainsReference(nodes, true, false);
+    ev.computeMarginalGainsReference(nodes, optimize_yaw, one_parent_only);
     double maxd = 0.0;
     int worst = -1;
     for (size_t i = 0; i < nodes.size(); ++i) {

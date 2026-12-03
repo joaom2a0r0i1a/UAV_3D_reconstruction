@@ -36,7 +36,9 @@ AEP::AEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
 
     // Gain Evaluation
     param_loader.loadParam("evaluation/marginal_gain", marginal_gain, true);
-    param_loader.loadParam("evaluation/compute", eval_compute, std::string("gpu"));
+    std::string eval_compute_name;
+    param_loader.loadParam("evaluation/compute", eval_compute_name, std::string("gpu"));
+    eval_compute = GainEvaluator::evalComputeFromString(eval_compute_name);
     param_loader.loadParam("evaluation/marginal_split", marginal_split, false);
     param_loader.loadParam("evaluation/objective", objective_, std::string("expdecay"));
     param_loader.loadParam("benchmark/enabled", benchmark_mode, false);
@@ -576,7 +578,7 @@ void AEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, rrt
         std::vector<rrt_star::Node*> gain_nodes;
         if (marginal_gain) {
             gain_nodes = collectTreeNodes();
-        } else if (eval_compute == "gpu") {
+        } else if (eval_compute == GainEvaluator::EvalCompute::kGpu) {
             gain_nodes = batch_new;
         } else {
             gain_nodes = batch_frontier;

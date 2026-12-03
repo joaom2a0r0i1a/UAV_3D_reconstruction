@@ -107,13 +107,17 @@ class GainEvaluator {
     void computeMarginalGainsBatched(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw,
                                      bool marginal_split, float& kernel_ms);
 
+    enum class EvalCompute { kGpu, kCpu };
+
+    static EvalCompute evalComputeFromString(const std::string& name);
+
     void fillUnsetAbsoluteGains(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map,
-                           const std::string& eval_compute);
+                                EvalCompute eval_compute);
 
     struct GainConfig {
         bool        marginal_gain;
         bool        optimize_yaw;
-        std::string eval_compute;
+        EvalCompute eval_compute;
         bool        marginal_split;
         bool        also_track_absolute;
     };

@@ -1259,8 +1259,12 @@ void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node
     }
 }
 
+GainEvaluator::EvalCompute GainEvaluator::evalComputeFromString(const std::string& name) {
+    return name == "gpu" ? EvalCompute::kGpu : EvalCompute::kCpu;
+}
+
 void GainEvaluator::fillUnsetAbsoluteGains(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map,
-                                      const std::string& eval_compute) {
+                                           EvalCompute eval_compute) {
     std::vector<rrt_star::Node*> todo;
     todo.reserve(nodes.size());
     for (rrt_star::Node* n : nodes) {
@@ -1272,7 +1276,7 @@ void GainEvaluator::fillUnsetAbsoluteGains(const std::vector<rrt_star::Node*>& n
         return;
     }
 
-    if (eval_compute == "gpu") {
+    if (eval_compute == EvalCompute::kGpu) {
         std::vector<double> x(todo.size()), y(todo.size()), z(todo.size());
         for (size_t i = 0; i < todo.size(); ++i) {
             x[i] = todo[i]->point.x();
@@ -1299,7 +1303,7 @@ void GainEvaluator::evaluateGains(const std::vector<rrt_star::Node*>& nodes, con
     if (nodes.empty()) {
         return;
     }
-    const bool gpu = (cfg.eval_compute == "gpu");
+    const bool gpu = (cfg.eval_compute == EvalCompute::kGpu);
 
     if (cfg.marginal_gain && gpu) {
         computeMarginalGainsBatched(nodes, cfg.optimize_yaw, cfg.marginal_split, marg_kernel_ms);
@@ -1330,9 +1334,11 @@ void GainEvaluator::evaluateGains(const std::vector<rrt_star::Node*>& nodes, con
     } else if (cfg.marginal_gain && !gpu) {
         std::vector<rrt_star::Node*> ordered(nodes);
         rrt_star::sortByDepth(ordered);
+        const bool one_parent_only = false;
+        const bool commit_observed = true;
         for (rrt_star::Node* nd : ordered) {
             auto r = computeMarginalGainCPU_AllAncestors(flat_map, nd, cfg.optimize_yaw ? NAN : nd->point[3],
-                                                         false, true);
+                                                         one_parent_only, commit_observed);
             nd->gain = r.first;
             if (cfg.optimize_yaw) {
                 nd->point[3] = r.second;
@@ -1365,7 +1371,8 @@ std::pair<double, double> GainEvaluator::checkMarginalBatchedAgainstReference(co
         pool_yaw[i] = nodes[i]->point[3];
     }
 
-    computeMarginalGainsReference(nodes, optimize_yaw, false);
+    const bool one_parent_only = false;
+    computeMarginalGainsReference(nodes, optimize_yaw, one_parent_only);
     double max_diff = 0.0, max_dyaw = 0.0;
     yaw_flips = 0;
     for (size_t i = 0; i < nodes.size(); ++i) {

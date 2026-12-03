@@ -153,7 +153,7 @@ class AEP {
 
     // Gain Evaluation Options
     bool marginal_gain;
-    std::string eval_compute;
+    GainEvaluator::EvalCompute eval_compute;
     bool marginal_split;
     std::string objective_;
 

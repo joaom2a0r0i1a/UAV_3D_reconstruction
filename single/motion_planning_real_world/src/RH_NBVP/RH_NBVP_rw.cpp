@@ -43,7 +43,9 @@ RH_NBVP_rw::RH_NBVP_rw(const ros::NodeHandle& nh, const ros::NodeHandle& nh_priv
 
     nh_private_.param("evaluation/marginal_gain", marginal_gain, true);
     nh_private_.param("evaluation/optimize_yaw", optimize_yaw, true);
-    nh_private_.param("evaluation/compute", eval_compute, std::string("gpu"));
+    std::string eval_compute_name;
+    nh_private_.param("evaluation/compute", eval_compute_name, std::string("gpu"));
+    eval_compute = GainEvaluator::evalComputeFromString(eval_compute_name);
     nh_private_.param("evaluation/marginal_split", marginal_split, false);
     nh_private_.param("evaluation/objective", objective_, std::string("expdecay"));
 

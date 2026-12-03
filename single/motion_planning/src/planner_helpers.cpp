@@ -289,7 +289,7 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
         saved_yaw[i] = nodes[i]->point[3];
     }
 
-    auto eval = [&](bool marginal, const std::string& compute) {
+    auto eval = [&](bool marginal, GainEvaluator::EvalCompute compute) {
         GainEvaluator::GainConfig cfg{marginal, optimize_yaw, compute, false, /*also_track_absolute=*/false};
         float m0 = 0.0f, m1 = 0.0f;
         seg.evaluateGains(nodes, flat_map, cfg, m0, m1);
@@ -297,7 +297,8 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
 
     // GPU G_all First
     float k = 0.0f;
-    seg.computeMarginalGainsBatched(nodes, optimize_yaw, /*marginal_split=*/false, k);
+    const bool marginal_split = false;
+    seg.computeMarginalGainsBatched(nodes, optimize_yaw, marginal_split, k);
     std::vector<double> g_gall_gpu(n);
     for (size_t i = 0; i < n; ++i) {
         g_gall_gpu[i] = nodes[i]->gain;
@@ -306,7 +307,7 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
     }
 
     // GPU absolute.
-    eval(false, "gpu");
+    eval(false, GainEvaluator::EvalCompute::kGpu);
     std::vector<double> g_abs_gpu(n);
     for (size_t i = 0; i < n; ++i) {
         g_abs_gpu[i] = nodes[i]->gain;
@@ -315,7 +316,8 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
     }
 
     // GPU single-parent
-    seg.computeMarginalGainsReference(nodes, optimize_yaw, /*one_parent_only=*/true);
+    const bool one_parent_only = true;
+    seg.computeMarginalGainsReference(nodes, optimize_yaw, one_parent_only);
     std::vector<double> g_g1p_gpu(n);
     for (size_t i = 0; i < n; ++i) {
         g_g1p_gpu[i] = nodes[i]->gain;
@@ -324,7 +326,7 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
     }
 
     // CPU Values
-    eval(false, "cpu");
+    eval(false, GainEvaluator::EvalCompute::kCpu);
     std::vector<double> g_abs_cpu(n);
     for (size_t i = 0; i < n; ++i) {
         g_abs_cpu[i] = nodes[i]->gain;
@@ -332,13 +334,14 @@ void benchmarkAccuracy(GainEvaluator& seg, const std::vector<rrt_star::Node*>& n
 
     DepthContext dc = makeDepthContext(nodes);
     std::unordered_map<rrt_star::Node*, double> g1p_of, gall_of;
+    const bool commit_observed = true;
     clearObserved(dc);
     for (rrt_star::Node* nd : dc.depth_nodes) {
-        g1p_of[nd] = seg.computeMarginalGainCPU_AllAncestors(flat_map, nd, optimize_yaw ? NAN : nd->point[3], /*one_parent_only=*/true, /*commit_observed=*/true).first;
+        g1p_of[nd] = seg.computeMarginalGainCPU_AllAncestors(flat_map, nd, optimize_yaw ? NAN : nd->point[3], one_parent_only, commit_observed).first;
     }
     clearObserved(dc);
     for (rrt_star::Node* nd : dc.depth_nodes) {
-        gall_of[nd] = seg.computeMarginalGainCPU_AllAncestors(flat_map, nd, optimize_yaw ? NAN : nd->point[3], /*one_parent_only=*/false, /*commit_observed=*/true).first;
+        gall_of[nd] = seg.computeMarginalGainCPU_AllAncestors(flat_map, nd, optimize_yaw ? NAN : nd->point[3], !one_parent_only, commit_observed).first;
     }
     std::vector<double> g_g1p_cpu(n), g_gall_cpu(n);
     for (size_t i = 0; i < n; ++i) {
@@ -398,7 +401,7 @@ void benchmarkTiming(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nod
     }
 
     float last_marg_ms = 0.0f, last_abs_ms = 0.0f;
-    auto time_eval = [&](bool marginal, const std::string& compute, bool split) {
+    auto time_eval = [&](bool marginal, GainEvaluator::EvalCompute compute, bool split) {
         GainEvaluator::GainConfig cfg{marginal, optimize_yaw, compute, split, /*also_track_absolute=*/false};
         auto t0 = std::chrono::high_resolution_clock::now();
         seg.evaluateGains(nodes, flat_map, cfg, last_marg_ms, last_abs_ms);
@@ -406,13 +409,13 @@ void benchmarkTiming(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nod
     };
 
     // GPU Timing
-    double t_gall_gpu = time_eval(true,  "gpu", marginal_split);
+    double t_gall_gpu = time_eval(true,  GainEvaluator::EvalCompute::kGpu, marginal_split);
     double k_gall     = last_marg_ms;
-    double t_abs_gpu  = time_eval(false, "gpu", false);
+    double t_abs_gpu  = time_eval(false, GainEvaluator::EvalCompute::kGpu, false);
     double k_abs      = last_abs_ms;
 
     // CPU absolute (own-view).
-    double t_abs_cpu = time_eval(false, "cpu", false);
+    double t_abs_cpu = time_eval(false, GainEvaluator::EvalCompute::kCpu, false);
 
     // CPU G_all
     for (size_t i = 0; i < n; ++i) {
@@ -420,9 +423,11 @@ void benchmarkTiming(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nod
     }
     DepthContext dc = makeDepthContext(nodes);
     clearObserved(dc);
+    const bool one_parent_only = false;
+    const bool commit_observed = true;
     auto t0_gall = std::chrono::high_resolution_clock::now();
     for (rrt_star::Node* nd : dc.depth_nodes) {
-        seg.computeMarginalGainCPU_AllAncestors(flat_map, nd, optimize_yaw ? NAN : nd->point[3], /*one_parent_only=*/false, /*commit_observed=*/true);
+        seg.computeMarginalGainCPU_AllAncestors(flat_map, nd, optimize_yaw ? NAN : nd->point[3], one_parent_only, commit_observed);
     }
     double t_gall_cpu = std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - t0_gall).count();
 
