@@ -309,7 +309,7 @@ void kino_rrt_star::steer_trajectory_angular(Trajectory* fromTrajectory, double 
     }
 }
 
-void kino_rrt_star::backtrackTrajectory(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory, Trajectory*& nextBestTrajectory) {
+void kino_rrt_star::copyBranchTo(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory, Trajectory*& nextBestTrajectory) {
     std::vector<Trajectory*> chain;
     Trajectory* bestInterior = nullptr;
     for (Trajectory* currentTrajectory = trajectory; currentTrajectory; currentTrajectory = currentTrajectory->parent) {
@@ -336,7 +336,7 @@ void kino_rrt_star::backtrackTrajectory(Trajectory* trajectory, std::vector<std:
     }
 }
 
-void kino_rrt_star::backtrackTrajectoryAEP(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory) {
+void kino_rrt_star::copyBranchTo(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory) {
     std::vector<Trajectory*> chain;
     for (Trajectory* currentTrajectory = trajectory; currentTrajectory; currentTrajectory = currentTrajectory->parent) {
         chain.push_back(currentTrajectory);

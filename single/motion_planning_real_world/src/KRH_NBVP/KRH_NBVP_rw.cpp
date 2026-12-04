@@ -357,7 +357,7 @@ void KRH_NBVP_rw::planStep() {
     if (best_trajectory) {
         reset_velocity = false;
         next_best_trajectory = best_trajectory;
-        KinoRRTStar.backtrackTrajectory(best_trajectory, best_branch, next_best_trajectory);
+        KinoRRTStar.copyBranchTo(best_trajectory, best_branch, next_best_trajectory);
         visualize_best_trajectory(best_trajectory, ns);
     }
 }

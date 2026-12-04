@@ -410,7 +410,7 @@ void KAEP::localPlanner() {
     if (best_trajectory) {
         reset_velocity = false;
         next_best_trajectory = best_trajectory;
-        KinoRRTStar.backtrackTrajectoryAEP(best_trajectory, best_branch);
+        KinoRRTStar.copyBranchTo(best_trajectory, best_branch);
         visualize_best_trajectory(best_trajectory, ns);
     }
 

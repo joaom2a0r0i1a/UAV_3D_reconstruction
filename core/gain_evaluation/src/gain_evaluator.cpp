@@ -1111,11 +1111,11 @@ std::vector<std::pair<double, double>> GainEvaluator::computeGainBatchGPU(const 
 void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool one_parent_only) {
     const int per = depthImagePixels();
 
-    std::unordered_set<rrt_star::Node*> in_set;
+    std::unordered_set<rrt_star::Node*> render_set;
     std::map<int, std::vector<rrt_star::Node*>> levels;
     for (rrt_star::Node* nd : nodes) {
         for (rrt_star::Node* a = nd; a && a->parent; a = a->parent) {
-            if (in_set.insert(a).second) {
+            if (render_set.insert(a).second) {
                 int depth = 0;
                 for (rrt_star::Node* p = a->parent; p; p = p->parent) {
                     ++depth;
@@ -1125,10 +1125,10 @@ void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nod
         }
     }
 
-    std::unordered_map<rrt_star::Node*, std::pair<double, double>> saved;
+    std::unordered_map<rrt_star::Node*, std::pair<double, double>> gain_yaw_before_render;
     for (const auto& level : levels) {
         for (rrt_star::Node* a : level.second) {
-            saved[a] = {a->gain, a->point[3]};
+            gain_yaw_before_render[a] = {a->gain, a->point[3]};
         }
     }
 
@@ -1171,9 +1171,9 @@ void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nod
         }
     }
 
-    std::unordered_set<rrt_star::Node*> keep(nodes.begin(), nodes.end());
-    for (const auto& kv : saved) {
-        if (!keep.count(kv.first)) {
+    std::unordered_set<rrt_star::Node*> inputs(nodes.begin(), nodes.end());
+    for (const auto& kv : gain_yaw_before_render) {
+        if (!inputs.count(kv.first)) {
             kv.first->gain = kv.second.first;
             kv.first->point[3] = kv.second.second;
         }
