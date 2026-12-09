@@ -98,6 +98,11 @@ class GainEvaluator {
 
     std::pair<double, double> computeMarginalGainCPU_AllAncestors(const std::vector<uint8_t>& flat_map, rrt_star::Node* candidate_node, double fixed_yaw = NAN, bool one_parent_only = false, bool commit_observed = false);
 
+    /// Precondition: nodes are all non-root nodes of one tree.
+    void computeMarginalGainsCPU_DFS(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map, bool optimize_yaw);
+
+    void computeMarginalGainsCPU_Threaded(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map, bool optimize_yaw, int threads);
+
     std::vector<float> computeDepthBufferCPU(const Eigen::Vector4d& pose, const std::vector<uint8_t>& flat_map, const std::vector<float>& parent_R);
 
     std::vector<float> parentCamRows(float yaw) const;

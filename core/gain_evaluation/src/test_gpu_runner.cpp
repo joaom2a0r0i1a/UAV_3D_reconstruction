@@ -7,6 +7,9 @@
 #include <vector>
 #include <random>
 #include <algorithm>
+#include <chrono>
+#include <string>
+#include <thread>
 
 #include "gain_evaluation/gpu_raycast_launch.h"
 #include "gain_evaluation/gain_evaluator.h"
@@ -490,11 +493,361 @@ static void run_batchcheck() {
     printf("  ~1e-5 => pool handles out-of-set ancestors correctly;  large => the aliasing/staleness bug is live.\n");
 }
 
+struct BaselineTree {
+    std::vector<uint8_t> map;
+    Eigen::Vector3d origin;
+    Eigen::Vector3i dims;
+    std::vector<Eigen::Vector4d> poses;
+    std::vector<int> parent;
+    std::vector<std::unique_ptr<rrt_star::Node>> storage;
+    std::vector<rrt_star::Node*> nodes;
+};
+
+static constexpr double kStateSpacing = 0.1;
+static constexpr double kMaxYawStep = 0.2;
+static constexpr int kStatesPerEdge = 20;
+static constexpr int kStepTries = 1000;
+
+static bool load_ib2x(const std::string& path, BaselineTree& t) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) {
+        return false;
+    }
+    char magic[4];
+    int32_t h[4];
+    double o[3];
+    int32_t nn = 0, ne = 0;
+    int64_t mapb = 0;
+    bool ok = fread(magic, 1, 4, f) == 4 && memcmp(magic, "IB2X", 4) == 0 &&
+              fread(h, 4, 4, f) == 4 && fread(o, 8, 3, f) == 3 &&
+              fread(&nn, 4, 1, f) == 1 && fread(&ne, 4, 1, f) == 1 && fread(&mapb, 8, 1, f) == 1;
+    for (int i = 0; ok && i < nn; ++i) {
+        double p[4];
+        int32_t par = -1;
+        ok = fread(p, 8, 4, f) == 4 && fread(&par, 4, 1, f) == 1;
+        t.poses.emplace_back(p[0], p[1], p[2], p[3]);
+        t.parent.push_back(par);
+    }
+    ok = ok && fseek(f, 4L * ne, SEEK_CUR) == 0;
+    if (ok) {
+        t.map.resize(mapb);
+        ok = fread(t.map.data(), 1, mapb, f) == (size_t)mapb;
+        t.dims = Eigen::Vector3i(h[1], h[2], h[3]);
+        t.origin = Eigen::Vector3d(o[0], o[1], o[2]);
+    }
+    fclose(f);
+    return ok;
+}
+
+static void link_tree(BaselineTree& t) {
+    std::vector<std::unique_ptr<rrt_star::Node>> fresh;
+    for (const Eigen::Vector4d& p : t.poses) {
+        fresh.push_back(std::make_unique<rrt_star::Node>(p));
+    }
+    for (size_t i = 0; i < fresh.size(); ++i) {
+        fresh[i]->depth_slot = (int)i;
+        if (t.parent[i] >= 0) {
+            fresh[i]->parent = fresh[t.parent[i]].get();
+            fresh[t.parent[i]]->children.push_back(fresh[i].get());
+            t.nodes.push_back(fresh[i].get());
+        }
+    }
+    for (std::unique_ptr<rrt_star::Node>& n : fresh) {
+        t.storage.push_back(std::move(n));
+    }
+}
+
+static bool cell_is_free(const BaselineTree& t, float voxel, const Eigen::Vector3d& p) {
+    Eigen::Vector3d g = (p - t.origin) / voxel;
+    int ix = (int)std::floor(g.x()), iy = (int)std::floor(g.y()), iz = (int)std::floor(g.z());
+    if (ix < 0 || iy < 0 || iz < 0 || ix >= t.dims.x() || iy >= t.dims.y() || iz >= t.dims.z()) {
+        return false;
+    }
+    size_t idx = (size_t)iz * t.dims.x() * t.dims.y() + (size_t)iy * t.dims.x() + ix;
+    return t.map[idx] != V_OCCUPIED;
+}
+
+static Eigen::Vector3d random_unit(std::mt19937& rng) {
+    std::normal_distribution<double> nd(0.0, 1.0);
+    return Eigen::Vector3d(nd(rng), nd(rng), nd(rng)).normalized();
+}
+
+static bool walk_step(const BaselineTree& t, float voxel, std::mt19937& rng, Eigen::Vector3d& dir,
+                      const Eigen::Vector4d& from, Eigen::Vector4d& to) {
+    std::uniform_real_distribution<double> dyaw(-kMaxYawStep, kMaxYawStep);
+    for (int tries = 0; tries < kStepTries; ++tries) {
+        Eigen::Vector3d d = (tries == 0) ? dir : random_unit(rng);
+        Eigen::Vector3d p = from.head<3>() + kStateSpacing * d;
+        if (cell_is_free(t, voxel, p)) {
+            dir = d;
+            to = Eigen::Vector4d(p.x(), p.y(), p.z(), from[3] + dyaw(rng));
+            return true;
+        }
+    }
+    return false;
+}
+
+static int root_index(const BaselineTree& t) {
+    return (int)(std::find(t.parent.begin(), t.parent.end(), -1) - t.parent.begin());
+}
+
+static void synth_chain(BaselineTree& t, float voxel, int depth, std::mt19937& rng) {
+    Eigen::Vector4d root = t.poses[root_index(t)];
+    t.poses = {root};
+    t.parent = {-1};
+    Eigen::Vector3d dir = random_unit(rng);
+    Eigen::Vector4d next;
+    for (int k = 1; k <= depth && walk_step(t, voxel, rng, dir, t.poses.back(), next); ++k) {
+        t.poses.push_back(next);
+        t.parent.push_back(k - 1);
+    }
+}
+
+static void synth_segments(BaselineTree& t, float voxel, int n, std::mt19937& rng) {
+    Eigen::Vector4d root = t.poses[root_index(t)];
+    t.poses = {root};
+    t.parent = {-1};
+    std::vector<int> ends{0};
+    while ((int)t.poses.size() - 1 < n) {
+        int at = ends[std::uniform_int_distribution<size_t>(0, ends.size() - 1)(rng)];
+        Eigen::Vector3d dir = random_unit(rng);
+        Eigen::Vector4d next;
+        for (int s = 0; s < kStatesPerEdge && (int)t.poses.size() - 1 < n &&
+                        walk_step(t, voxel, rng, dir, t.poses[at], next); ++s) {
+            t.poses.push_back(next);
+            t.parent.push_back(at);
+            at = (int)t.poses.size() - 1;
+        }
+        ends.push_back(at);
+    }
+}
+
+static void refcheck_tree(BaselineTree& t) {
+    const int dim = 60;
+    t.origin = Eigen::Vector3d(-6.0, -6.0, -1.0);
+    t.dims = Eigen::Vector3i(dim, dim, dim);
+    t.map.assign((size_t)dim * dim * dim, V_UNKNOWN);
+    for (int z = 0; z < dim; ++z) {
+        for (int y = 0; y < dim; ++y) {
+            for (int x = 0; x < dim; ++x) {
+                size_t i = (size_t)z * dim * dim + (size_t)y * dim + x;
+                uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)z * 83492791u);
+                if ((h & 0x7fffffffu) % 7 == 0) {
+                    t.map[i] = V_OCCUPIED;
+                } else if ((h & 0x7fffffffu) % 3 == 0) {
+                    t.map[i] = V_FREE;
+                }
+            }
+        }
+    }
+    t.poses = {Eigen::Vector4d(0.0, 0.0, 1.0, 0.0)};
+    t.parent = {-1};
+    std::vector<int> frontier{0};
+    int counter = 0;
+    for (int lvl = 0; lvl < 4; ++lvl) {
+        std::vector<int> next;
+        for (int par : frontier) {
+            for (int b = 0; b < 2; ++b) {
+                ++counter;
+                double ang = counter * 1.1;
+                const Eigen::Vector4d& pp = t.poses[par];
+                double x = std::max(-4.5, std::min(4.5, pp.x() + 0.6 * std::cos(ang)));
+                double y = std::max(-4.5, std::min(4.5, pp.y() + 0.6 * std::sin(ang)));
+                double z = std::max(0.2,  std::min(3.5, pp.z() + 0.3 * std::sin(ang * 0.5)));
+                double yaw = -M_PI + std::fmod(counter * 0.7, 2.0 * M_PI);
+                t.poses.emplace_back(x, y, z, yaw);
+                t.parent.push_back(par);
+                next.push_back((int)t.poses.size() - 1);
+            }
+        }
+        frontier = next;
+    }
+}
+
+static double median_of(std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    return 0.5 * (v[(v.size() - 1) / 2] + v[v.size() / 2]);
+}
+
+static int run_baselines(int argc, char** argv) {
+    if (argc < 4) {
+        fprintf(stderr, "usage: gpu_tester --baselines <capture|chain:D:map|segments:N:map|refcheck> <voxel> "
+                        "[--methods hash,threaded,dfs,gpu] [--reps r] [--threads t] [--fixed-yaw] [--reference all|gsp] [--seed s]\n");
+        return 2;
+    }
+    const std::string spec = argv[2];
+    const float voxel = (float)atof(argv[3]);
+    std::vector<std::string> methods{"hash", "threaded", "dfs", "gpu"};
+    int reps = 0;
+    int threads = (int)std::thread::hardware_concurrency();
+    bool optimize_yaw = true;
+    bool one_parent_only = false;
+    unsigned seed = 1;
+    for (int i = 4; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--methods" && i + 1 < argc) {
+            methods.clear();
+            std::string list = argv[++i];
+            for (size_t s = 0, e; s <= list.size(); s = e + 1) {
+                e = list.find(',', s);
+                if (e == std::string::npos) {
+                    e = list.size();
+                }
+                methods.push_back(list.substr(s, e - s));
+            }
+        } else if (a == "--reps" && i + 1 < argc) {
+            reps = atoi(argv[++i]);
+        } else if (a == "--threads" && i + 1 < argc) {
+            threads = atoi(argv[++i]);
+        } else if (a == "--fixed-yaw") {
+            optimize_yaw = false;
+        } else if (a == "--reference" && i + 1 < argc) {
+            one_parent_only = std::string(argv[++i]) == "gsp";
+        } else if (a == "--seed" && i + 1 < argc) {
+            seed = (unsigned)atoi(argv[++i]);
+        } else {
+            fprintf(stderr, "unknown option %s\n", a.c_str());
+            return 2;
+        }
+    }
+
+    BaselineTree t;
+    std::mt19937 rng(seed);
+    if (spec == "refcheck") {
+        refcheck_tree(t);
+    } else if (spec.rfind("chain:", 0) == 0 || spec.rfind("segments:", 0) == 0) {
+        size_t c1 = spec.find(':'), c2 = spec.find(':', c1 + 1);
+        int size = atoi(spec.substr(c1 + 1, c2 - c1 - 1).c_str());
+        if (!load_ib2x(spec.substr(c2 + 1), t)) {
+            fprintf(stderr, "cannot read capture %s\n", spec.substr(c2 + 1).c_str());
+            return 2;
+        }
+        if (spec[0] == 'c') {
+            synth_chain(t, voxel, size, rng);
+        } else {
+            synth_segments(t, voxel, size, rng);
+        }
+    } else if (!load_ib2x(spec, t)) {
+        fprintf(stderr, "cannot read capture %s\n", spec.c_str());
+        return 2;
+    }
+    link_tree(t);
+
+    ros::NodeHandle nh("~");
+    GainEvaluator ev(nh);
+    voxblox::Layer<voxblox::TsdfVoxel> layer(voxel, 16u);
+    ev.setTsdfLayer(&layer);
+    auto up0 = std::chrono::steady_clock::now();
+    ev.cacheMapOnGPU(t.map, t.origin, t.dims);
+    double upload_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - up0).count();
+
+    std::map<int, int> per_level;
+    int max_depth = 0;
+    double sum_depth = 0.0;
+    for (rrt_star::Node* nd : t.nodes) {
+        int d = 0;
+        for (rrt_star::Node* a = nd->parent; a; a = a->parent) {
+            ++d;
+        }
+        ++per_level[d];
+        max_depth = std::max(max_depth, d);
+        sum_depth += d;
+    }
+    const size_t n = t.nodes.size();
+    const double mean_depth = n ? sum_depth / n : 0.0;
+    printf("TREE spec=%s voxel=%.2f nodes=%zu levels=%zu max_depth=%d mean_depth=%.2f optimize_yaw=%d reference=%s seed=%u\n",
+           spec.c_str(), voxel, n, per_level.size(), max_depth, mean_depth, (int)optimize_yaw,
+           one_parent_only ? "gsp" : "all", seed);
+    printf("UPLOAD map_bytes=%zu upload_ms=%.3f\n", t.map.size(), upload_ms);
+
+    std::vector<double> yaw0(n);
+    for (size_t i = 0; i < n; ++i) {
+        yaw0[i] = t.nodes[i]->point[3];
+    }
+
+    const bool commit_observed = true;
+    const bool marginal_split = false;
+    std::map<std::string, std::vector<double>> gain_of, yaw_of;
+    for (const std::string& m : methods) {
+        bool is_hash = (m == "hash" || m == "threaded");
+        bool is_gpu = (m == "gpu");
+        int r = reps > 0 ? reps : (is_hash ? 1 : (is_gpu ? 5 : 3));
+        std::vector<double> walls, kernels;
+        for (int rep = is_gpu ? 0 : 1; rep <= r; ++rep) {
+            for (size_t i = 0; i < n; ++i) {
+                t.nodes[i]->point[3] = yaw0[i];
+                t.nodes[i]->gain = 0.0;
+            }
+            float kernel_ms = 0.0f;
+            auto w0 = std::chrono::steady_clock::now();
+            if (m == "hash") {
+                std::vector<rrt_star::Node*> ordered(t.nodes);
+                rrt_star::sortByDepth(ordered);
+                for (rrt_star::Node* nd : ordered) {
+                    auto res = ev.computeMarginalGainCPU_AllAncestors(t.map, nd, optimize_yaw ? NAN : nd->point[3],
+                                                                      one_parent_only, commit_observed);
+                    nd->gain = res.first;
+                    if (optimize_yaw) {
+                        nd->point[3] = res.second;
+                    }
+                }
+            } else if (m == "threaded") {
+                ev.computeMarginalGainsCPU_Threaded(t.nodes, t.map, optimize_yaw, threads);
+            } else if (m == "dfs") {
+                ev.computeMarginalGainsCPU_DFS(t.nodes, t.map, optimize_yaw);
+            } else if (m == "gpu") {
+                ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, marginal_split, kernel_ms);
+            } else {
+                fprintf(stderr, "unknown method %s\n", m.c_str());
+                return 2;
+            }
+            double wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
+            if (rep > 0) {
+                walls.push_back(wall);
+                kernels.push_back(kernel_ms);
+            }
+        }
+        printf("BASELINE method=%s nodes=%zu levels=%zu max_depth=%d mean_depth=%.2f threads=%d reps=%d wall_ms=%.3f kernel_ms=%.3f\n",
+               m.c_str(), n, per_level.size(), max_depth, mean_depth, m == "threaded" ? threads : 1, r,
+               median_of(walls), median_of(kernels));
+        fflush(stdout);
+        for (rrt_star::Node* nd : t.nodes) {
+            gain_of[m].push_back(nd->gain);
+            yaw_of[m].push_back(nd->point[3]);
+        }
+    }
+
+    bool all_pass = true;
+    if (gain_of.count("hash")) {
+        for (const std::string& m : {std::string("dfs"), std::string("threaded")}) {
+            if (!gain_of.count(m)) {
+                continue;
+            }
+            double maxd = 0.0;
+            long yawdiff = 0;
+            for (size_t i = 0; i < n; ++i) {
+                maxd = std::max(maxd, std::fabs(gain_of[m][i] - gain_of["hash"][i]));
+                if (std::fabs(std::remainder(yaw_of[m][i] - yaw_of["hash"][i], 2.0 * M_PI)) > 1e-9) {
+                    ++yawdiff;
+                }
+            }
+            bool pass = maxd <= 1e-9 && yawdiff == 0;
+            all_pass = all_pass && pass;
+            printf("EXACT pair=%s-vs-hash maxdgain=%.3e yawdiff=%ld %s\n", m.c_str(), maxd, yawdiff, pass ? "PASS" : "FAIL");
+        }
+    }
+    return all_pass ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
     ros::init(argc, argv, "gpu_arch_bench");
     if (argc >= 2 && strcmp(argv[1], "--batchcheck") == 0) {
         run_batchcheck();
         return 0;
+    }
+
+    if (argc >= 2 && strcmp(argv[1], "--baselines") == 0) {
+        return run_baselines(argc, argv);
     }
 
     if (argc >= 2 && strcmp(argv[1], "--refcheck") == 0) {
@@ -523,7 +876,7 @@ int main(int argc, char** argv) {
     }
 
     if (argc >= 2 && strncmp(argv[1], "--", 2) == 0) {
-        fprintf(stderr, "usage: gpu_tester [nc [max_depth [grid]]] | --verify [N] | --cpucheck [N] | --refcheck | --batchcheck\n");
+        fprintf(stderr, "usage: gpu_tester [nc [max_depth [grid]]] | --verify [N] | --cpucheck [N] | --refcheck | --batchcheck | --baselines <tree> <voxel> [...]\n");
         return 2;
     }
 

@@ -4,6 +4,8 @@
 #include <map>
 #include <unordered_map>
 #include <algorithm>
+#include <atomic>
+#include <thread>
 
 #include "gain_evaluation/gain_evaluator.h"
 #include "gain_evaluation/gpu_raycast_launch.h"
@@ -951,6 +953,191 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
         }
     }
     return win;
+}
+
+void GainEvaluator::computeMarginalGainsCPU_DFS(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map, bool optimize_yaw) {
+    std::unordered_map<rrt_star::Node*, std::vector<rrt_star::Node*>> children;
+    for (rrt_star::Node* nd : nodes) {
+        children[nd];
+    }
+    std::vector<rrt_star::Node*> starts;
+    for (rrt_star::Node* nd : nodes) {
+        auto it = children.find(nd->parent);
+        if (it == children.end()) {
+            starts.push_back(nd);
+        } else {
+            it->second.push_back(nd);
+        }
+    }
+
+    std::vector<uint32_t> count(flat_map.size(), 0);
+
+    float ox = cached_origin_.x();
+    float oy = cached_origin_.y();
+    float oz = cached_origin_.z();
+    int dim_x = cached_dim_.x();
+    int dim_y = cached_dim_.y();
+    int dim_z = cached_dim_.z();
+
+    ScanParams sp = scanParams();
+    float dtheta_rad = sp.dtheta, dphi_rad = sp.dphi, phi_start = sp.phi_start;
+    int theta_bins = sp.theta_bins;
+
+    struct Frame {
+        rrt_star::Node* node;
+        size_t next_child;
+        std::vector<int> seen;
+    };
+    std::vector<Frame> stack;
+
+    for (rrt_star::Node* start : starts) {
+        rrt_star::Node* entering = start;
+        while (entering != nullptr || !stack.empty()) {
+            if (entering == nullptr) {
+                Frame& top = stack.back();
+                const std::vector<rrt_star::Node*>& kids = children[top.node];
+                if (top.next_child < kids.size()) {
+                    entering = kids[top.next_child++];
+                } else {
+                    for (int idx : top.seen) {
+                        --count[idx];
+                    }
+                    stack.pop_back();
+                }
+                continue;
+            }
+
+            std::vector<float> yaw_gains(theta_bins, 0.0f);
+            std::vector<std::vector<int>> seen_per_bin(theta_bins);
+
+            for (int t_idx = 0; t_idx < theta_bins; ++t_idx) {
+                float theta = -M_PI + (t_idx * dtheta_rad);
+                for (int _r = 0, _nr = angular_bins(fov_p_rad_, dphi_rad); _r < _nr; ++_r) {
+                    float phi = phi_start + _r * dphi_rad;
+                    float sin_phi = sin(phi);
+                    float dir_x = cos(theta) * sin_phi;
+                    float dir_y = sin(theta) * sin_phi;
+                    float dir_z = cos(phi);
+
+                    float gx = (entering->point.x() - ox) / voxel_size_;
+                    float gy = (entering->point.y() - oy) / voxel_size_;
+                    float gz = (entering->point.z() - oz) / voxel_size_;
+
+                    int ix = std::floor(gx);
+                    int iy = std::floor(gy);
+                    int iz = std::floor(gz);
+
+                    int stepX = (dir_x > 0) ? 1 : ((dir_x < 0) ? -1 : 0);
+                    int stepY = (dir_y > 0) ? 1 : ((dir_y < 0) ? -1 : 0);
+                    int stepZ = (dir_z > 0) ? 1 : ((dir_z < 0) ? -1 : 0);
+                    float tDeltaX = (dir_x != 0.0f) ? std::abs(1.0f / dir_x) : 1e30f;
+                    float tDeltaY = (dir_y != 0.0f) ? std::abs(1.0f / dir_y) : 1e30f;
+                    float tDeltaZ = (dir_z != 0.0f) ? std::abs(1.0f / dir_z) : 1e30f;
+                    float tMaxX = (stepX > 0) ? (ix + 1.0f - gx) * tDeltaX : (gx - ix) * tDeltaX;
+                    float tMaxY = (stepY > 0) ? (iy + 1.0f - gy) * tDeltaY : (gy - iy) * tDeltaY;
+                    float tMaxZ = (stepZ > 0) ? (iz + 1.0f - gz) * tDeltaZ : (gz - iz) * tDeltaZ;
+
+                    float ray_gain = 0.0f;
+                    float t = 0.0f;
+                    float max_t = r_max_ / voxel_size_;
+                    while (t < max_t) {
+                        if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y && iz >= 0 && iz < dim_z) {
+                            int flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
+                            uint8_t global_val = flat_map[flat_idx];
+                            if (global_val == V_OCCUPIED) {
+                                break;
+                            } else if (global_val == V_UNKNOWN) {
+                                seen_per_bin[t_idx].push_back(flat_idx);
+                                if (count[flat_idx] == 0) {
+                                    float t_exit = std::min({tMaxX, tMaxY, tMaxZ});
+                                    if (t_exit > max_t) {
+                                        t_exit = max_t;
+                                    }
+                                    float dt = t_exit - t;
+                                    float dr = dt * voxel_size_;
+                                    float r = t * voxel_size_;
+                                    ray_gain += ray_segment_gain(r, dr, dtheta_rad, sin_phi, dphi_rad);
+                                }
+                            }
+                        }
+                        if (tMaxX < tMaxY && tMaxX < tMaxZ) {
+                            ix += stepX;
+                            t = tMaxX;
+                            tMaxX += tDeltaX;
+                        } else if (tMaxY < tMaxZ) {
+                            iy += stepY;
+                            t = tMaxY;
+                            tMaxY += tDeltaY;
+                        } else {
+                            iz += stepZ;
+                            t = tMaxZ;
+                            tMaxZ += tDeltaZ;
+                        }
+                    }
+                    if (ray_gain > 0) {
+                        yaw_gains[t_idx] += ray_gain;
+                    }
+                }
+            }
+
+            int sectors = 0, best_idx = 0;
+            std::pair<double, double> win = pickYawWindow(yaw_gains, dtheta_rad, theta_bins,
+                                                          optimize_yaw ? NAN : entering->point[3], &best_idx, &sectors);
+            entering->gain = win.first;
+            if (optimize_yaw) {
+                entering->point[3] = win.second;
+            }
+
+            std::vector<int> seen;
+            for (int k = 0; k < sectors; ++k) {
+                const std::vector<int>& bin = seen_per_bin[(best_idx + k) % theta_bins];
+                seen.insert(seen.end(), bin.begin(), bin.end());
+            }
+            std::sort(seen.begin(), seen.end());
+            seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
+            for (int idx : seen) {
+                ++count[idx];
+            }
+            stack.push_back({entering, 0, std::move(seen)});
+            entering = nullptr;
+        }
+    }
+}
+
+void GainEvaluator::computeMarginalGainsCPU_Threaded(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map, bool optimize_yaw, int threads) {
+    std::map<int, std::vector<rrt_star::Node*>> levels;
+    for (rrt_star::Node* nd : nodes) {
+        int depth = 0;
+        for (rrt_star::Node* a = nd->parent; a != nullptr; a = a->parent) {
+            ++depth;
+        }
+        levels[depth].push_back(nd);
+    }
+
+    const bool one_parent_only = false;
+    const bool commit_observed = true;
+    for (const auto& level : levels) {
+        const std::vector<rrt_star::Node*>& lv = level.second;
+        std::atomic<size_t> next{0};
+        int workers = std::min<int>(threads, (int)lv.size());
+        std::vector<std::thread> pool;
+        for (int w = 0; w < workers; ++w) {
+            pool.emplace_back([&]() {
+                for (size_t i = next++; i < lv.size(); i = next++) {
+                    rrt_star::Node* nd = lv[i];
+                    auto r = computeMarginalGainCPU_AllAncestors(flat_map, nd, optimize_yaw ? NAN : nd->point[3],
+                                                                 one_parent_only, commit_observed);
+                    nd->gain = r.first;
+                    if (optimize_yaw) {
+                        nd->point[3] = r.second;
+                    }
+                }
+            });
+        }
+        for (std::thread& th : pool) {
+            th.join();
+        }
+    }
 }
 
 std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& pose, const std::vector<uint8_t>& flat_map, const std::vector<float>& parent_R) {
