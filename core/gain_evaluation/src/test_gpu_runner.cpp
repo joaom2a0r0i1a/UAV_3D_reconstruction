@@ -7,6 +7,7 @@
 #include <vector>
 #include <random>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -622,6 +623,19 @@ static void synth_segments(BaselineTree& t, float voxel, int n, std::mt19937& rn
     }
 }
 
+static void synth_comb(BaselineTree& t, float voxel, int ancestors, int width, std::mt19937& rng) {
+    synth_chain(t, voxel, ancestors - 1, rng);
+    const int end = (int)t.poses.size() - 1;
+    Eigen::Vector4d next;
+    for (int c = 0; c < width; ++c) {
+        Eigen::Vector3d dir = random_unit(rng);
+        if (walk_step(t, voxel, rng, dir, t.poses[end], next)) {
+            t.poses.push_back(next);
+            t.parent.push_back(end);
+        }
+    }
+}
+
 static void refcheck_tree(BaselineTree& t) {
     const int dim = 60;
     t.origin = Eigen::Vector3d(-6.0, -6.0, -1.0);
@@ -671,9 +685,9 @@ static double median_of(std::vector<double> v) {
 
 static int run_baselines(int argc, char** argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: gpu_tester --baselines <capture|chain:D:map|segments:N:map|refcheck> <voxel> "
+        fprintf(stderr, "usage: gpu_tester --baselines <capture|chain:D:map|segments:N:map|comb:A:W:map|refcheck> <voxel> "
                         "[--methods hash,threaded,dfs,gpu,gpusplit,gpugsp] [--reps r] [--threads t] [--fixed-yaw] "
-                        "[--reference all|gsp] [--seed s] [--no-cull] [--records]\n");
+                        "[--reference all|gsp] [--seed s] [--no-cull] [--records] [--per-level]\n");
         return 2;
     }
     const std::string spec = argv[2];
@@ -686,6 +700,7 @@ static int run_baselines(int argc, char** argv) {
     unsigned seed = 1;
     bool ancestor_cull = true;
     bool records = false;
+    bool per_level_timing = false;
     for (int i = 4; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--methods" && i + 1 < argc) {
@@ -712,6 +727,8 @@ static int run_baselines(int argc, char** argv) {
             ancestor_cull = false;
         } else if (a == "--records") {
             records = true;
+        } else if (a == "--per-level") {
+            per_level_timing = true;
         } else {
             fprintf(stderr, "unknown option %s\n", a.c_str());
             return 2;
@@ -722,14 +739,19 @@ static int run_baselines(int argc, char** argv) {
     std::mt19937 rng(seed);
     if (spec == "refcheck") {
         refcheck_tree(t);
-    } else if (spec.rfind("chain:", 0) == 0 || spec.rfind("segments:", 0) == 0) {
+    } else if (spec.rfind("chain:", 0) == 0 || spec.rfind("segments:", 0) == 0 || spec.rfind("comb:", 0) == 0) {
+        const bool comb = spec.rfind("comb:", 0) == 0;
         size_t c1 = spec.find(':'), c2 = spec.find(':', c1 + 1);
+        size_t map_at = comb ? spec.find(':', c2 + 1) : c2;
         int size = atoi(spec.substr(c1 + 1, c2 - c1 - 1).c_str());
-        if (!load_ib2x(spec.substr(c2 + 1), t)) {
-            fprintf(stderr, "cannot read capture %s\n", spec.substr(c2 + 1).c_str());
+        int width = comb ? atoi(spec.substr(c2 + 1, map_at - c2 - 1).c_str()) : 0;
+        if (!load_ib2x(spec.substr(map_at + 1), t)) {
+            fprintf(stderr, "cannot read capture %s\n", spec.substr(map_at + 1).c_str());
             return 2;
         }
-        if (spec[0] == 'c') {
+        if (comb) {
+            synth_comb(t, voxel, size, width, rng);
+        } else if (spec[0] == 'c') {
             synth_chain(t, voxel, size, rng);
         } else {
             synth_segments(t, voxel, size, rng);
@@ -748,7 +770,7 @@ static int run_baselines(int argc, char** argv) {
     ev.cacheMapOnGPU(t.map, t.origin, t.dims);
     double upload_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - up0).count();
 
-    std::map<int, int> per_level;
+    std::map<int, std::vector<rrt_star::Node*>> per_level;
     int max_depth = 0;
     double sum_depth = 0.0;
     for (rrt_star::Node* nd : t.nodes) {
@@ -756,7 +778,7 @@ static int run_baselines(int argc, char** argv) {
         for (rrt_star::Node* a = nd->parent; a; a = a->parent) {
             ++d;
         }
-        ++per_level[d];
+        per_level[d].push_back(nd);
         max_depth = std::max(max_depth, d);
         sum_depth += d;
     }
@@ -788,6 +810,7 @@ static int run_baselines(int argc, char** argv) {
                 t.nodes[i]->gain = 0.0;
             }
             float kernel_ms = 0.0f;
+            std::vector<std::array<double, 4>> level_times;
             auto w0 = std::chrono::steady_clock::now();
             if (m == "hash") {
                 std::vector<rrt_star::Node*> ordered(t.nodes);
@@ -804,6 +827,16 @@ static int run_baselines(int argc, char** argv) {
                 ev.computeMarginalGainsCPU_Threaded(t.nodes, t.map, optimize_yaw, threads);
             } else if (m == "dfs") {
                 ev.computeMarginalGainsCPU_DFS(t.nodes, t.map, optimize_yaw);
+            } else if ((m == "gpu" || m == "gpusplit") && per_level_timing) {
+                const bool split = (m == "gpusplit") ? c1_marginal_split : fused_marginal_split;
+                for (const auto& lv : per_level) {
+                    float level_kernel_ms = 0.0f;
+                    auto l0 = std::chrono::steady_clock::now();
+                    ev.computeMarginalGainsBatched(lv.second, optimize_yaw, split, level_kernel_ms);
+                    double level_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - l0).count();
+                    kernel_ms += level_kernel_ms;
+                    level_times.push_back({(double)lv.first, (double)lv.second.size(), level_ms, (double)level_kernel_ms});
+                }
             } else if (m == "gpu") {
                 ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, fused_marginal_split, kernel_ms);
             } else if (m == "gpusplit") {
@@ -818,6 +851,12 @@ static int run_baselines(int argc, char** argv) {
             if (rep > 0) {
                 walls.push_back(wall);
                 kernels.push_back(kernel_ms);
+            }
+            if (rep > 0 && is_gpu) {
+                printf("RUN %s %d %.3f %.3f\n", m.c_str(), rep, wall, kernel_ms);
+                for (const std::array<double, 4>& lt : level_times) {
+                    printf("LEVEL %s %d %d %d %.3f %.3f\n", m.c_str(), rep, (int)lt[0], (int)lt[1], lt[2], lt[3]);
+                }
             }
             if (rep > 0 && records && is_gpu) {
                 for (size_t i = 0; i < n; ++i) {
