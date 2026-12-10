@@ -114,7 +114,7 @@ class GainEvaluator {
     void computeMarginalGains(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool one_parent_only = false);
 
     void computeMarginalGainsBatched(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw,
-                                     bool marginal_split, float& kernel_ms);
+                                     bool marginal_split, float& kernel_ms, bool ancestor_cull = true);
 
     enum class EvalCompute { kGpu, kCpu };
 

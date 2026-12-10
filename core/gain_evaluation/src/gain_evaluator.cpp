@@ -1367,12 +1367,50 @@ void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nod
     }
 }
 
+static constexpr double kParentNearPlane = 0.1;
+
+struct AncestorView {
+    double reach;
+    double tan_x, tan_y;
+    double norm_x, norm_y;
+    double max_centre_distance;
+};
+
+static AncestorView ancestorView(const GpuSensor& sensor) {
+    AncestorView v;
+    v.reach = sensor.gain_range;
+    v.tan_x = std::tan(0.5 * sensor.fov_y);
+    v.tan_y = std::tan(0.5 * sensor.fov_p);
+    v.norm_x = 1.0 / std::sqrt(1.0 + v.tan_x * v.tan_x);
+    v.norm_y = 1.0 / std::sqrt(1.0 + v.tan_y * v.tan_y);
+    v.max_centre_distance = v.reach + v.reach * std::sqrt(1.0 + v.tan_x * v.tan_x + v.tan_y * v.tan_y);
+    return v;
+}
+
+static bool ancestorViewMisses(const AncestorView& v, const std::vector<float>& R,
+                               const Eigen::Vector3d& ancestor, const Eigen::Vector3d& candidate) {
+    const Eigen::Vector3d d = candidate - ancestor;
+    if (d.norm() > v.max_centre_distance) {
+        return true;
+    }
+    const double qx = R[0] * d.x() + R[1] * d.y() + R[2] * d.z();
+    const double qy = R[3] * d.x() + R[4] * d.y() + R[5] * d.z();
+    const double qz = R[6] * d.x() + R[7] * d.y() + R[8] * d.z();
+    const double r = v.reach;
+    return qz < kParentNearPlane - r || qz > v.reach + r ||
+           (qx - v.tan_x * qz) * v.norm_x > r || (-qx - v.tan_x * qz) * v.norm_x > r ||
+           (qy - v.tan_y * qz) * v.norm_y > r || (-qy - v.tan_y * qz) * v.norm_y > r;
+}
+
 void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node*>& nodes,
-                                                bool optimize_yaw, bool marginal_split, float& kernel_ms) {
+                                                bool optimize_yaw, bool marginal_split, float& kernel_ms,
+                                                bool ancestor_cull) {
     kernel_ms = 0.0f;
     if (nodes.empty()) {
         return;
     }
+    const bool cull = marginal_split && ancestor_cull;
+    const AncestorView view = ancestorView(gpuSensor());
 
     std::map<int, std::vector<size_t>> levels;
     int max_slot = 0;
@@ -1405,6 +1443,9 @@ void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node
             out_slot[li]   = nd->depth_slot;
             for (rrt_star::Node* a = nd->parent; a != nullptr; a = a->parent) {
                 std::vector<float> R_flat = parentCamRows((float)a->point[3]);
+                if (cull && ancestorViewMisses(view, R_flat, a->point.head<3>(), nd->point.head<3>())) {
+                    continue;
+                }
                 anc_pos.push_back((float)a->point.x());
                 anc_pos.push_back((float)a->point.y());
                 anc_pos.push_back((float)a->point.z());

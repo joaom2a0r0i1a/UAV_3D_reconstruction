@@ -832,7 +832,7 @@ static int run_baselines(int argc, char** argv) {
                 for (const auto& lv : per_level) {
                     float level_kernel_ms = 0.0f;
                     auto l0 = std::chrono::steady_clock::now();
-                    ev.computeMarginalGainsBatched(lv.second, optimize_yaw, split, level_kernel_ms);
+                    ev.computeMarginalGainsBatched(lv.second, optimize_yaw, split, level_kernel_ms, ancestor_cull);
                     double level_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - l0).count();
                     kernel_ms += level_kernel_ms;
                     level_times.push_back({(double)lv.first, (double)lv.second.size(), level_ms, (double)level_kernel_ms});
@@ -840,7 +840,7 @@ static int run_baselines(int argc, char** argv) {
             } else if (m == "gpu") {
                 ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, fused_marginal_split, kernel_ms);
             } else if (m == "gpusplit") {
-                ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, c1_marginal_split, kernel_ms);
+                ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, c1_marginal_split, kernel_ms, ancestor_cull);
             } else if (m == "gpugsp") {
                 ev.computeMarginalGains(t.nodes, optimize_yaw, gsp_one_parent_only);
             } else {
