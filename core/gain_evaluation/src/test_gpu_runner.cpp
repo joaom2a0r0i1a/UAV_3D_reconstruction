@@ -858,7 +858,7 @@ static int run_baselines(int argc, char** argv) {
                     printf("LEVEL %s %d %d %d %.3f %.3f\n", m.c_str(), rep, (int)lt[0], (int)lt[1], lt[2], lt[3]);
                 }
             }
-            if (rep > 0 && records && is_gpu) {
+            if (rep > 0 && records) {
                 for (size_t i = 0; i < n; ++i) {
                     printf("NODE %s %d %zu %.9g %.9g\n", m.c_str(), rep, i, t.nodes[i]->gain, t.nodes[i]->point[3]);
                 }

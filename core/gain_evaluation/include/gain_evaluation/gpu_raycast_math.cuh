@@ -273,24 +273,6 @@ __device__ inline Dda2 dda2_init(float2 start, float2 end, int p_width, int p_he
     return d;
 }
 
-__device__ inline int best_yaw_start_index(const float* s_yaw_gains, int theta_bins,
-                                           int yaw_window_bins, float* out_gain) {
-    float max_gain = 0.0f;
-    int best_start_idx = 0;
-    for (int i = 0; i < theta_bins; ++i) {
-        float window_gain = 0.0f;
-        for (int k = 0; k < yaw_window_bins; ++k) {
-            window_gain += s_yaw_gains[(i + k) % theta_bins];
-        }
-        if (window_gain > max_gain) {
-            max_gain = window_gain;
-            best_start_idx = i;
-        }
-    }
-    *out_gain = max_gain;
-    return best_start_idx;
-}
-
 __device__ inline float yaw_window_center_angle(int best_start_idx, float dtheta, float fov_y_rad) {
     float center_angle = (-CUDART_PI_F + best_start_idx * dtheta) + (fov_y_rad * 0.5f);
     if (center_angle > CUDART_PI_F) center_angle -= (2.0f * CUDART_PI_F);

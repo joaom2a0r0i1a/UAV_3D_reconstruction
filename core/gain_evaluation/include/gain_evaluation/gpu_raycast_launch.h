@@ -28,6 +28,34 @@ static inline int angular_bins(float span, float step) {
     return n > 0 ? n : 1;
 }
 
+#ifdef __CUDACC__
+#define GAIN_HOST_DEVICE __host__ __device__
+#else
+#define GAIN_HOST_DEVICE
+#endif
+
+#define YAW_TIE_REL 1e-5
+
+/// Start bin of the chosen yaw window, shared by every CPU and GPU yaw picker: window gains are summed in
+/// double, and among windows within YAW_TIE_REL of the best one the lowest start bin wins.
+static inline GAIN_HOST_DEVICE int lowest_tied_yaw_start(const float* bins, int theta_bins, int window_bins) {
+    double window = 0.0;
+    for (int k = 0; k < window_bins; ++k) window += bins[k % theta_bins];
+    double first = window;
+    double best = window;
+    for (int i = 1; i < theta_bins; ++i) {
+        window += (double)bins[(i + window_bins - 1) % theta_bins] - (double)bins[i - 1];
+        best = fmax(best, window);
+    }
+    double tied = best - YAW_TIE_REL * best;
+    window = first;
+    for (int i = 0; i < theta_bins; ++i) {
+        if (i > 0) window += (double)bins[(i + window_bins - 1) % theta_bins] - (double)bins[i - 1];
+        if (window >= tied) return i;
+    }
+    return 0;
+}
+
 typedef struct {
     int   p_width, p_height;
     float fx, fy, cx, cy;

@@ -160,15 +160,9 @@ std::pair<double, double> GainEvaluator::pickYawWindow(const std::vector<float>&
         return std::make_pair((double)max_gain, fixed_yaw);
     }
 
-    for (int i = 0; i < theta_bins; ++i) {
-        float current_window = 0.0f;
-        for (int k = 0; k < sectors; ++k) {
-            current_window += yaw_gains[(i + k) % theta_bins];
-        }
-        if (current_window > max_gain) {
-            max_gain = current_window;
-            best_idx = i;
-        }
+    best_idx = lowest_tied_yaw_start(yaw_gains.data(), theta_bins, sectors);
+    for (int k = 0; k < sectors; ++k) {
+        max_gain += yaw_gains[(best_idx + k) % theta_bins];
     }
     if (out_best_idx) {
         *out_best_idx = best_idx;

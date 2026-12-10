@@ -66,8 +66,9 @@ __device__ inline void pick_yaw_window(const float* s_yaw_gains, const KernelPar
                                        const float* fixed_yaw, int candidate,
                                        float* out_gain, float* out_center) {
     if (optimizes_yaw(fixed_yaw)) {
-        float mg;
-        int best   = gpuray::best_yaw_start_index(s_yaw_gains, params.theta_bins, params.yaw_window_bins, &mg);
+        int best = lowest_tied_yaw_start(s_yaw_gains, params.theta_bins, params.yaw_window_bins);
+        float mg = 0.0f;
+        for (int k = 0; k < params.yaw_window_bins; ++k) mg += s_yaw_gains[(best + k) % params.theta_bins];
         *out_center = gpuray::yaw_window_center_angle(best, params.dtheta_rad, params.fov_y_rad);
         *out_gain   = mg;
     } else {
