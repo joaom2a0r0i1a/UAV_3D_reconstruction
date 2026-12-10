@@ -36,8 +36,6 @@ static inline int angular_bins(float span, float step) {
 
 #define YAW_TIE_REL 1e-5
 
-/// Start bin of the chosen yaw window, shared by every CPU and GPU yaw picker: window gains are summed in
-/// double, and among windows within YAW_TIE_REL of the best one the lowest start bin wins.
 static inline GAIN_HOST_DEVICE int lowest_tied_yaw_start(const float* bins, int theta_bins, int window_bins) {
     double window = 0.0;
     for (int k = 0; k < window_bins; ++k) window += bins[k % theta_bins];
