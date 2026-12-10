@@ -339,7 +339,7 @@ __global__ void c1_merge_march(MapContext m, const float3* __restrict__ position
                                int cand_base, int anc_base, int anc_chunk, KernelParams params,
                                const float2* __restrict__ raw, const unsigned char* __restrict__ raw_count,
                                float2* __restrict__ state, int* __restrict__ state_count,
-                               float* __restrict__ yaw_bins) {
+                               float* __restrict__ ray_gains) {
     int local = blockIdx.y;
     int candidate = cand_base + local;
     AncestorSet ancestors = ancestors_for(ab, candidate);
@@ -396,19 +396,25 @@ __global__ void c1_merge_march(MapContext m, const float3* __restrict__ position
         float final_depth;
         MarchRay mray = {cam_pos, ray_dir, sin_phi};
         SkipSet skips = {skip_vox, skip_count};
-        float ray_gain = march_marginal_gain_traverse(m, mray, skips, params, &final_depth);
-        if (ray_gain > 0.0f) atomicAdd(&yaw_bins[(size_t)candidate * params.theta_bins + theta_idx], ray_gain);
+        ray_gains[(size_t)candidate * rays + idx] = march_marginal_gain_traverse(m, mray, skips, params, &final_depth);
     }
 }
 
 __global__ void c1_pick_and_render(MapContext m, const float3* __restrict__ positions, AncestorBatchDev ab,
-                                   GainResults out, KernelParams params, const float* __restrict__ yaw_bins,
+                                   GainResults out, KernelParams params, const float* __restrict__ ray_gains,
                                    const int* __restrict__ out_slot) {
     __shared__ float s_yaw_gains[THETA_BINS_MAX];
     __shared__ float s_best_yaw;
     int candidate = blockIdx.x;
-    for (int t = threadIdx.x; t < params.theta_bins; t += blockDim.x)
-        s_yaw_gains[t] = yaw_bins[(size_t)candidate * params.theta_bins + t];
+    int ray_id = threadIdx.x;
+    if (ray_id < params.theta_bins) s_yaw_gains[ray_id] = 0.0f;
+    __syncthreads();
+
+    int rays = params.theta_bins * params.rows_in_fov;
+    for (int idx = threadIdx.x; idx < rays; idx += blockDim.x) {
+        float ray_gain = ray_gains[(size_t)candidate * rays + idx];
+        if (ray_gain > 0.0f) atomicAdd(&s_yaw_gains[idx % params.theta_bins], ray_gain);
+    }
     __syncthreads();
 
     if (threadIdx.x == 0) {
@@ -760,15 +766,14 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     unsigned char* d_raw_count = nullptr;
     float2* d_state = nullptr;
     int* d_state_count = nullptr;
-    float* d_bins = nullptr;
+    float* d_ray_gains = nullptr;
     cudaMalloc(&d_raw, pairs * C1_RAW_PER_PAIR * rays * sizeof(float2));
     cudaMalloc(&d_raw_count, pairs * rays * sizeof(unsigned char));
     if (chunked_ancestors) {
         cudaMalloc(&d_state, (size_t)cand_chunk * C1_MAX_SEGS * rays * sizeof(float2));
         cudaMalloc(&d_state_count, (size_t)cand_chunk * rays * sizeof(int));
     }
-    cudaMalloc(&d_bins, (size_t)nc * params.theta_bins * sizeof(float));
-    cudaMemset(d_bins, 0, (size_t)nc * params.theta_bins * sizeof(float));
+    cudaMalloc(&d_ray_gains, (size_t)nc * rays * sizeof(float));
 
     int sms = 1;
     cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
@@ -791,10 +796,10 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
                                                                   d_raw, d_raw_count);
             }
             c1_merge_march<<<dim3(ray_blocks, cc), threads>>>(m, mem.d_cand, ab, c0, a0, anc_chunk, params,
-                                                              d_raw, d_raw_count, d_state, d_state_count, d_bins);
+                                                              d_raw, d_raw_count, d_state, d_state_count, d_ray_gains);
         }
     }
-    c1_pick_and_render<<<nc, threads>>>(m, mem.d_cand, ab, res, params, d_bins, mem.d_out_slot);
+    c1_pick_and_render<<<nc, threads>>>(m, mem.d_cand, ab, res, params, d_ray_gains, mem.d_out_slot);
     cudaEventRecord(t1);
     cudaEventSynchronize(t1);
     if (kernel_ms) cudaEventElapsedTime(kernel_ms, t0, t1);
@@ -808,7 +813,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     cudaFree(d_raw_count);
     if (d_state) cudaFree(d_state);
     if (d_state_count) cudaFree(d_state_count);
-    cudaFree(d_bins);
+    cudaFree(d_ray_gains);
     teardown_batch(mem, out);
 }
 
