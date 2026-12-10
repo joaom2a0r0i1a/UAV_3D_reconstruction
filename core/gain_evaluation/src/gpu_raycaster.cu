@@ -21,15 +21,13 @@ struct DeviceScratch {
     size_t bytes = 0;
 };
 
-template <typename T>
-static T* scratch_at_least(DeviceScratch& s, size_t count) {
-    size_t bytes = count * sizeof(T);
+static void* scratch_at_least(DeviceScratch& s, size_t bytes) {
     if (bytes > s.bytes) {
         cudaFree(s.ptr);
         cudaMalloc(&s.ptr, bytes);
         s.bytes = bytes;
     }
-    return static_cast<T*>(s.ptr);
+    return s.ptr;
 }
 
 static DeviceScratch g_c1_raw, g_c1_raw_count, g_c1_state, g_c1_state_count, g_c1_ray_gains;
@@ -234,29 +232,29 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
     generate_depth_buffer(m, ab.cam, pose, params, out.depth + (size_t)wslot * buffer_rays);
 }
 
-struct C1RawSink {
-    float2* out;
+struct C1Sink {
+    float2* raw;
     size_t  stride;
     int     n;
-    __device__ bool open() const { return true; }
-    __device__ void add(float a, float b) {
-        if (n < C1_RAW_PER_PAIR) out[n * stride] = make_float2(a, b);
-        ++n;
-    }
-};
-
-struct C1MergeSink {
-    float2* intervals;
+    float2* merged;
     int*    count;
-    __device__ bool open() const { return *count < C1_MAX_SEGS; }
-    __device__ void add(float a, float b) {
-        gpuray::insert_and_merge_interval(intervals, count, C1_MAX_SEGS, a, b);
-    }
 };
 
-template <typename Sink>
+__device__ inline bool c1_sink_open(const C1Sink& sink) {
+    return sink.merged == nullptr || *sink.count < C1_MAX_SEGS;
+}
+
+__device__ inline void c1_sink_add(C1Sink& sink, float a, float b) {
+    if (sink.merged) {
+        gpuray::insert_and_merge_interval(sink.merged, sink.count, C1_MAX_SEGS, a, b);
+        return;
+    }
+    if (sink.n < C1_RAW_PER_PAIR) sink.raw[sink.n * sink.stride] = make_float2(a, b);
+    ++sink.n;
+}
+
 __device__ inline void walk_skip_intervals(const ParentFrame& parent, const RayProjection& rp,
-                                           const KernelParams& params, Sink& sink) {
+                                           const KernelParams& params, C1Sink& sink) {
     gpuray::Dda2 d = rp.dda;
     float margin = 0.35f * params.voxel_size_m;
     float current_t = 0.0f;
@@ -291,10 +289,10 @@ __device__ inline void walk_skip_intervals(const ParentFrame& parent, const RayP
         }
 
         if (is_building && !in_known_space) {
-            if (sink.open()) {
+            if (c1_sink_open(sink)) {
                 float a = segment_factor_to_metres(rp, segment_start_t);
                 float b = segment_factor_to_metres(rp, t_exact);
-                if (b > a + 1e-4f) sink.add(a, b);
+                if (b > a + 1e-4f) c1_sink_add(sink, a, b);
             }
             is_building = false;
         } else if (!is_building && in_known_space) {
@@ -314,10 +312,10 @@ __device__ inline void walk_skip_intervals(const ParentFrame& parent, const RayP
         }
     }
 
-    if (is_building && sink.open()) {
+    if (is_building && c1_sink_open(sink)) {
         float a = segment_factor_to_metres(rp, segment_start_t);
         float b = segment_factor_to_metres(rp, 1.0f);
-        if (b > a + 1e-4f) sink.add(a, b);
+        if (b > a + 1e-4f) c1_sink_add(sink, a, b);
     }
 }
 
@@ -348,7 +346,7 @@ __global__ void c1_ancestor_intervals(const float3* __restrict__ positions, Ance
         float sin_phi;
         Ray ray = {cam_pos, fov_ray_dir(params, idx, &theta_idx, &sin_phi)};
         RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
-        C1RawSink sink = {raw + pair * C1_RAW_PER_PAIR * rays + idx, (size_t)rays, 0};
+        C1Sink sink = {raw + pair * C1_RAW_PER_PAIR * rays + idx, (size_t)rays, 0, nullptr, nullptr};
         if (rp.valid) walk_skip_intervals(parent, rp, params, sink);
         raw_count[pair * rays + idx] = (unsigned char)(sink.n <= C1_RAW_PER_PAIR ? sink.n : C1_RAW_OVERFLOW);
     }
@@ -390,7 +388,7 @@ __global__ void c1_merge_march(MapContext m, const float3* __restrict__ position
                 ParentFrame parent = ancestor_frame(ancestors, a);
                 Ray ray = {cam_pos, ray_dir};
                 RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
-                C1MergeSink sink = {skip_m, &skip_count};
+                C1Sink sink = {nullptr, 0, 0, skip_m, &skip_count};
                 if (rp.valid) walk_skip_intervals(parent, rp, params, sink);
             } else {
                 const float2* src = raw + pair * C1_RAW_PER_PAIR * rays + idx;
@@ -781,15 +779,20 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     bool chunked_ancestors = anc_chunk < max_num;
 
     size_t pairs = (size_t)cand_chunk * anc_chunk;
-    float2* d_raw = scratch_at_least<float2>(g_c1_raw, pairs * C1_RAW_PER_PAIR * rays);
-    unsigned char* d_raw_count = scratch_at_least<unsigned char>(g_c1_raw_count, pairs * rays);
+    float2* d_raw = static_cast<float2*>(
+        scratch_at_least(g_c1_raw, pairs * C1_RAW_PER_PAIR * rays * sizeof(float2)));
+    unsigned char* d_raw_count = static_cast<unsigned char*>(
+        scratch_at_least(g_c1_raw_count, pairs * rays * sizeof(unsigned char)));
     float2* d_state = nullptr;
     int* d_state_count = nullptr;
     if (chunked_ancestors) {
-        d_state = scratch_at_least<float2>(g_c1_state, (size_t)cand_chunk * C1_MAX_SEGS * rays);
-        d_state_count = scratch_at_least<int>(g_c1_state_count, (size_t)cand_chunk * rays);
+        d_state = static_cast<float2*>(
+            scratch_at_least(g_c1_state, (size_t)cand_chunk * C1_MAX_SEGS * rays * sizeof(float2)));
+        d_state_count = static_cast<int*>(
+            scratch_at_least(g_c1_state_count, (size_t)cand_chunk * rays * sizeof(int)));
     }
-    float* d_ray_gains = scratch_at_least<float>(g_c1_ray_gains, (size_t)nc * rays);
+    float* d_ray_gains = static_cast<float*>(
+        scratch_at_least(g_c1_ray_gains, (size_t)nc * rays * sizeof(float)));
 
     int sms = 1;
     cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
