@@ -347,13 +347,13 @@ __device__ inline void walk_skip_intervals(const ParentFrame& parent, const RayP
     }
 }
 
-__device__ inline float3 fov_ray_dir(const KernelParams& params, int idx, int* theta_idx, float* sin_phi) {
-    *theta_idx = idx % params.theta_bins;
-    int phi_idx = idx / params.theta_bins;
-    float theta = -CUDART_PI_F + *theta_idx * params.dtheta_rad;
-    float phi   = params.phi_start_rad + phi_idx * params.dphi_rad;
-    *sin_phi = sinf(phi);
-    return gpuray::spherical_ray_dir(theta, phi);
+__device__ inline float fov_phi(const KernelParams& params, int idx) {
+    return params.phi_start_rad + (idx / params.theta_bins) * params.dphi_rad;
+}
+
+__device__ inline float3 fov_ray_dir(const KernelParams& params, int idx) {
+    float theta = -CUDART_PI_F + (idx % params.theta_bins) * params.dtheta_rad;
+    return gpuray::spherical_ray_dir(theta, fov_phi(params, idx));
 }
 
 __global__ void collect_ancestor_intervals(const float3* __restrict__ positions, AncestorBatchDev ab,
@@ -369,9 +369,7 @@ __global__ void collect_ancestor_intervals(const float3* __restrict__ positions,
     float3 cam_pos = positions[candidate];
 
     for (int idx = threadIdx.x; idx < rays; idx += blockDim.x) {
-        int theta_idx;
-        float sin_phi;
-        Ray ray = {cam_pos, fov_ray_dir(params, idx, &theta_idx, &sin_phi)};
+        Ray ray = {cam_pos, fov_ray_dir(params, idx)};
         RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
         IntervalSink sink = {stored.intervals + stored_interval_slot(pair, rays, idx), (size_t)rays, 0, nullptr, nullptr};
         if (rp.valid) walk_skip_intervals(parent, rp, params, sink);
@@ -396,9 +394,7 @@ __global__ void merge_intervals_and_march(MapContext m, const float3* __restrict
     float3 cam_pos = positions[candidate];
 
     for (int idx = r0 + threadIdx.x; idx < r1; idx += blockDim.x) {
-        int theta_idx;
-        float sin_phi;
-        float3 ray_dir = fov_ray_dir(params, idx, &theta_idx, &sin_phi);
+        float3 ray_dir = fov_ray_dir(params, idx);
 
         float2 skip_m[MAX_SKIP_INTERVALS];
         int skip_count = 0;
@@ -437,7 +433,7 @@ __global__ void merge_intervals_and_march(MapContext m, const float3* __restrict
             skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size_m, skip_m[i].y / params.voxel_size_m);
 
         float final_depth;
-        MarchRay mray = {cam_pos, ray_dir, sin_phi};
+        MarchRay mray = {cam_pos, ray_dir, sinf(fov_phi(params, idx))};
         SkipSet skips = {skip_vox, skip_count};
         ray_gains[(size_t)candidate * rays + idx] = march_marginal_gain_traverse(m, mray, skips, params, &final_depth);
     }
