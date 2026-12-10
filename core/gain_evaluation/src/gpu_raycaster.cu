@@ -16,6 +16,24 @@ static const size_t kC1RawBudgetBytes   = (size_t)512 << 20;
 static const size_t kC1StateBudgetBytes = (size_t)256 << 20;
 static const int    kC1BlocksPerSm      = 4;
 
+struct DeviceScratch {
+    void*  ptr   = nullptr;
+    size_t bytes = 0;
+};
+
+template <typename T>
+static T* scratch_at_least(DeviceScratch& s, size_t count) {
+    size_t bytes = count * sizeof(T);
+    if (bytes > s.bytes) {
+        cudaFree(s.ptr);
+        cudaMalloc(&s.ptr, bytes);
+        s.bytes = bytes;
+    }
+    return static_cast<T*>(s.ptr);
+}
+
+static DeviceScratch g_c1_raw, g_c1_raw_count, g_c1_state, g_c1_state_count, g_c1_ray_gains;
+
 static void set_angular_resolution(KernelParams& params, float voxel_size, float gain_range) {
     int bins = theta_bins_for(gain_range, voxel_size);
 
@@ -762,18 +780,15 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     bool chunked_ancestors = anc_chunk < max_num;
 
     size_t pairs = (size_t)cand_chunk * anc_chunk;
-    float2* d_raw = nullptr;
-    unsigned char* d_raw_count = nullptr;
+    float2* d_raw = scratch_at_least<float2>(g_c1_raw, pairs * C1_RAW_PER_PAIR * rays);
+    unsigned char* d_raw_count = scratch_at_least<unsigned char>(g_c1_raw_count, pairs * rays);
     float2* d_state = nullptr;
     int* d_state_count = nullptr;
-    float* d_ray_gains = nullptr;
-    cudaMalloc(&d_raw, pairs * C1_RAW_PER_PAIR * rays * sizeof(float2));
-    cudaMalloc(&d_raw_count, pairs * rays * sizeof(unsigned char));
     if (chunked_ancestors) {
-        cudaMalloc(&d_state, (size_t)cand_chunk * C1_MAX_SEGS * rays * sizeof(float2));
-        cudaMalloc(&d_state_count, (size_t)cand_chunk * rays * sizeof(int));
+        d_state = scratch_at_least<float2>(g_c1_state, (size_t)cand_chunk * C1_MAX_SEGS * rays);
+        d_state_count = scratch_at_least<int>(g_c1_state_count, (size_t)cand_chunk * rays);
     }
-    cudaMalloc(&d_ray_gains, (size_t)nc * rays * sizeof(float));
+    float* d_ray_gains = scratch_at_least<float>(g_c1_ray_gains, (size_t)nc * rays);
 
     int sms = 1;
     cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
@@ -809,11 +824,6 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     cudaError_t err = cudaGetLastError();
     if (err != cudaSuccess) printf("CUDA C1 batch error: %s\n", cudaGetErrorString(err));
 
-    cudaFree(d_raw);
-    cudaFree(d_raw_count);
-    if (d_state) cudaFree(d_state);
-    if (d_state_count) cudaFree(d_state_count);
-    cudaFree(d_ray_gains);
     teardown_batch(mem, out);
 }
 
