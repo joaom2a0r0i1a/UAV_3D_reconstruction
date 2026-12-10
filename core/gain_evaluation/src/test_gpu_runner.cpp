@@ -672,7 +672,8 @@ static double median_of(std::vector<double> v) {
 static int run_baselines(int argc, char** argv) {
     if (argc < 4) {
         fprintf(stderr, "usage: gpu_tester --baselines <capture|chain:D:map|segments:N:map|refcheck> <voxel> "
-                        "[--methods hash,threaded,dfs,gpu] [--reps r] [--threads t] [--fixed-yaw] [--reference all|gsp] [--seed s]\n");
+                        "[--methods hash,threaded,dfs,gpu,gpusplit,gpugsp] [--reps r] [--threads t] [--fixed-yaw] "
+                        "[--reference all|gsp] [--seed s] [--no-cull] [--records]\n");
         return 2;
     }
     const std::string spec = argv[2];
@@ -683,6 +684,8 @@ static int run_baselines(int argc, char** argv) {
     bool optimize_yaw = true;
     bool one_parent_only = false;
     unsigned seed = 1;
+    bool ancestor_cull = true;
+    bool records = false;
     for (int i = 4; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--methods" && i + 1 < argc) {
@@ -705,6 +708,10 @@ static int run_baselines(int argc, char** argv) {
             one_parent_only = std::string(argv[++i]) == "gsp";
         } else if (a == "--seed" && i + 1 < argc) {
             seed = (unsigned)atoi(argv[++i]);
+        } else if (a == "--no-cull") {
+            ancestor_cull = false;
+        } else if (a == "--records") {
+            records = true;
         } else {
             fprintf(stderr, "unknown option %s\n", a.c_str());
             return 2;
@@ -755,9 +762,9 @@ static int run_baselines(int argc, char** argv) {
     }
     const size_t n = t.nodes.size();
     const double mean_depth = n ? sum_depth / n : 0.0;
-    printf("TREE spec=%s voxel=%.2f nodes=%zu levels=%zu max_depth=%d mean_depth=%.2f optimize_yaw=%d reference=%s seed=%u\n",
+    printf("TREE spec=%s voxel=%.2f nodes=%zu levels=%zu max_depth=%d mean_depth=%.2f optimize_yaw=%d reference=%s seed=%u cull=%d\n",
            spec.c_str(), voxel, n, per_level.size(), max_depth, mean_depth, (int)optimize_yaw,
-           one_parent_only ? "gsp" : "all", seed);
+           one_parent_only ? "gsp" : "all", seed, (int)ancestor_cull);
     printf("UPLOAD map_bytes=%zu upload_ms=%.3f\n", t.map.size(), upload_ms);
 
     std::vector<double> yaw0(n);
@@ -766,11 +773,13 @@ static int run_baselines(int argc, char** argv) {
     }
 
     const bool commit_observed = true;
-    const bool marginal_split = false;
+    const bool fused_marginal_split = false;
+    const bool c1_marginal_split = true;
+    const bool gsp_one_parent_only = true;
     std::map<std::string, std::vector<double>> gain_of, yaw_of;
     for (const std::string& m : methods) {
         bool is_hash = (m == "hash" || m == "threaded");
-        bool is_gpu = (m == "gpu");
+        bool is_gpu = (m == "gpu" || m == "gpusplit" || m == "gpugsp");
         int r = reps > 0 ? reps : (is_hash ? 1 : (is_gpu ? 5 : 3));
         std::vector<double> walls, kernels;
         for (int rep = is_gpu ? 0 : 1; rep <= r; ++rep) {
@@ -796,7 +805,11 @@ static int run_baselines(int argc, char** argv) {
             } else if (m == "dfs") {
                 ev.computeMarginalGainsCPU_DFS(t.nodes, t.map, optimize_yaw);
             } else if (m == "gpu") {
-                ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, marginal_split, kernel_ms);
+                ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, fused_marginal_split, kernel_ms);
+            } else if (m == "gpusplit") {
+                ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, c1_marginal_split, kernel_ms);
+            } else if (m == "gpugsp") {
+                ev.computeMarginalGains(t.nodes, optimize_yaw, gsp_one_parent_only);
             } else {
                 fprintf(stderr, "unknown method %s\n", m.c_str());
                 return 2;
@@ -805,6 +818,11 @@ static int run_baselines(int argc, char** argv) {
             if (rep > 0) {
                 walls.push_back(wall);
                 kernels.push_back(kernel_ms);
+            }
+            if (rep > 0 && records && is_gpu) {
+                for (size_t i = 0; i < n; ++i) {
+                    printf("NODE %s %d %zu %.9g %.9g\n", m.c_str(), rep, i, t.nodes[i]->gain, t.nodes[i]->point[3]);
+                }
             }
         }
         printf("BASELINE method=%s nodes=%zu levels=%zu max_depth=%d mean_depth=%.2f threads=%d reps=%d wall_ms=%.3f kernel_ms=%.3f\n",
