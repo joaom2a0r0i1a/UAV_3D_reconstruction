@@ -8,7 +8,13 @@
 #include <gain_evaluation/gpu_raycast_math.cuh>
 #include <gain_evaluation/gpu_raycast_launch.h>
 
-#define SPLIT_CHUNK_CANDIDATES 128
+#define C1_MAX_SEGS 32
+#define C1_RAW_PER_PAIR 4
+#define C1_RAW_OVERFLOW 255
+
+static const size_t kC1RawBudgetBytes   = (size_t)512 << 20;
+static const size_t kC1StateBudgetBytes = (size_t)256 << 20;
+static const int    kC1BlocksPerSm      = 4;
 
 static void set_angular_resolution(KernelParams& params, float voxel_size, float gain_range) {
     int bins = theta_bins_for(gain_range, voxel_size);
@@ -209,77 +215,203 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
     generate_depth_buffer(m, ab.cam, pose, params, out.depth + (size_t)wslot * buffer_rays);
 }
 
-__global__ void marginal_skips_stage(const float3* __restrict__ positions, AncestorBatchDev ab,
-                                     int cand_base, KernelParams params, float2* __restrict__ skips_out,
-                                     int* __restrict__ counts_out, int max_segs) {
-    int candidate = cand_base + blockIdx.x;
-    int local = blockIdx.x;
-    AncestorSet ancestors = ancestors_for(ab, candidate);
+struct C1RawSink {
+    float2* out;
+    size_t  stride;
+    int     n;
+    __device__ bool open() const { return true; }
+    __device__ void add(float a, float b) {
+        if (n < C1_RAW_PER_PAIR) out[n * stride] = make_float2(a, b);
+        ++n;
+    }
+};
 
-    int rows_in_fov = params.rows_in_fov;
-    int rays_per_candidate = params.theta_bins * rows_in_fov;
-    float3 cam_pos = positions[candidate];
+struct C1MergeSink {
+    float2* intervals;
+    int*    count;
+    __device__ bool open() const { return *count < C1_MAX_SEGS; }
+    __device__ void add(float a, float b) {
+        gpuray::insert_and_merge_interval(intervals, count, C1_MAX_SEGS, a, b);
+    }
+};
 
-    for (int idx = threadIdx.x; idx < rays_per_candidate; idx += blockDim.x) {
-        long ray_slot = (long)local * rays_per_candidate + idx;
-        int theta_idx = idx % params.theta_bins;
-        int phi_idx   = idx / params.theta_bins;
-        float phi   = params.phi_start_rad + phi_idx * params.dphi_rad;
-        float theta = -CUDART_PI_F + theta_idx * params.dtheta_rad;
-        float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
+template <typename Sink>
+__device__ inline void walk_skip_intervals(const ParentFrame& parent, const RayProjection& rp,
+                                           const KernelParams& params, Sink& sink) {
+    gpuray::Dda2 d = rp.dda;
+    float margin = 0.35f * params.voxel_size_m;
+    float current_t = 0.0f;
+    float segment_start_t = 0.0f;
+    bool is_building = false;
+    bool is_first_step = true;
 
-        const int MAX_SEGS = 32;
-        float2 skip_m[MAX_SEGS];
-        int skip_count = 0;
-        Ray ray = {cam_pos, ray_dir};
-        SkipBuffer skip_out = {skip_m, &skip_count, MAX_SEGS};
-        compute_multi_segment_skip_distance(ancestors, ray, params, skip_out);
+    while (current_t <= 1.0f) {
+        bool in_known_space = false;
+        float t_exact = current_t;
+        float t_exit = fminf((d.tMaxX < d.tMaxY) ? d.tMaxX : d.tMaxY, 1.0f);
 
-        int n = min(skip_count, max_segs);
-        float2* dst = skips_out + ray_slot * max_segs;
-        for (int i = 0; i < n; ++i) {
-            dst[i] = make_float2(skip_m[i].x / params.voxel_size_m,
-                                 skip_m[i].y / params.voxel_size_m);
+        if (d.x >= 0 && d.x < parent.cam.p_width && d.y >= 0 && d.y < parent.cam.p_height) {
+            float z_exit = 1.0f / (rp.inv_depth_start + t_exit * (rp.inv_depth_end - rp.inv_depth_start));
+            float parent_z = parent.depth[d.y * parent.cam.p_width + d.x];
+            if (parent_z >= 0.0f) {
+                in_known_space = (z_exit <= parent_z + margin);
+                if (!is_first_step && (is_building != in_known_space)) {
+                    float dw = rp.inv_depth_end - rp.inv_depth_start;
+                    if (fabsf(dw) > 1e-6f) {
+                        t_exact = (1.0f / (parent_z + margin) - rp.inv_depth_start) / dw;
+                        t_exact = fmaxf(current_t, fminf(t_exact, t_exit));
+                    }
+                }
+            }
         }
-        counts_out[ray_slot] = n;
+
+        if (is_first_step) {
+            is_building = in_known_space;
+            segment_start_t = 0.0f;
+            is_first_step = false;
+        }
+
+        if (is_building && !in_known_space) {
+            if (sink.open()) {
+                float a = segment_factor_to_metres(rp, segment_start_t);
+                float b = segment_factor_to_metres(rp, t_exact);
+                if (b > a + 1e-4f) sink.add(a, b);
+            }
+            is_building = false;
+        } else if (!is_building && in_known_space) {
+            is_building = true;
+            segment_start_t = t_exact;
+        }
+
+        if (d.x == d.x_end && d.y == d.y_end) break;
+        if (d.tMaxX < d.tMaxY) {
+            d.x += d.stepX;
+            current_t = d.tMaxX;
+            d.tMaxX += d.tDeltaX;
+        } else {
+            d.y += d.stepY;
+            current_t = d.tMaxY;
+            d.tMaxY += d.tDeltaY;
+        }
+    }
+
+    if (is_building && sink.open()) {
+        float a = segment_factor_to_metres(rp, segment_start_t);
+        float b = segment_factor_to_metres(rp, 1.0f);
+        if (b > a + 1e-4f) sink.add(a, b);
     }
 }
 
-__global__ void marginal_march_stage(MapContext m, const float3* __restrict__ positions,
-                                     AncestorBatchDev ab, int cand_base, GainResults out,
-                                     KernelParams params, const float2* __restrict__ skips_in,
-                                     const int* __restrict__ counts_in, int max_segs, const int* __restrict__ out_slot) {
-    __shared__ float s_yaw_gains[THETA_BINS_MAX];
-    int candidate = cand_base + blockIdx.x;
-    int local = blockIdx.x;
-    int ray_id = threadIdx.x;
-    if (ray_id < params.theta_bins) s_yaw_gains[ray_id] = 0.0f;
-    __syncthreads();
+__device__ inline float3 fov_ray_dir(const KernelParams& params, int idx, int* theta_idx, float* sin_phi) {
+    *theta_idx = idx % params.theta_bins;
+    int phi_idx = idx / params.theta_bins;
+    float theta = -CUDART_PI_F + *theta_idx * params.dtheta_rad;
+    float phi   = params.phi_start_rad + phi_idx * params.dphi_rad;
+    *sin_phi = sinf(phi);
+    return gpuray::spherical_ray_dir(theta, phi);
+}
 
-    int rows_in_fov    = params.rows_in_fov;
-    int rays_per_candidate = params.theta_bins * rows_in_fov;
+__global__ void c1_ancestor_intervals(const float3* __restrict__ positions, AncestorBatchDev ab,
+                                      int cand_base, int anc_base, int anc_chunk, KernelParams params,
+                                      float2* __restrict__ raw, unsigned char* __restrict__ raw_count) {
+    int local = blockIdx.y;
+    int candidate = cand_base + local;
+    AncestorSet ancestors = ancestors_for(ab, candidate);
+    int a = anc_base + blockIdx.x;
+    if (a >= ancestors.num) return;
+    ParentFrame parent = ancestor_frame(ancestors, a);
+    int rays = params.theta_bins * params.rows_in_fov;
+    size_t pair = (size_t)local * anc_chunk + blockIdx.x;
     float3 cam_pos = positions[candidate];
 
-    for (int idx = threadIdx.x; idx < rays_per_candidate; idx += blockDim.x) {
-        int theta_idx = idx % params.theta_bins;
-        int phi_idx   = idx / params.theta_bins;
-        float phi   = params.phi_start_rad + phi_idx * params.dphi_rad;
-        float theta = -CUDART_PI_F + theta_idx * params.dtheta_rad;
-        float sin_phi = sinf(phi);
-        float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
+    for (int idx = threadIdx.x; idx < rays; idx += blockDim.x) {
+        int theta_idx;
+        float sin_phi;
+        Ray ray = {cam_pos, fov_ray_dir(params, idx, &theta_idx, &sin_phi)};
+        RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
+        C1RawSink sink = {raw + pair * C1_RAW_PER_PAIR * rays + idx, (size_t)rays, 0};
+        if (rp.valid) walk_skip_intervals(parent, rp, params, sink);
+        raw_count[pair * rays + idx] = (unsigned char)(sink.n <= C1_RAW_PER_PAIR ? sink.n : C1_RAW_OVERFLOW);
+    }
+}
 
-        long ray_slot = (long)local * rays_per_candidate + idx;
-        SkipSet skips = {skips_in + ray_slot * max_segs, counts_in[ray_slot]};
+__global__ void c1_merge_march(MapContext m, const float3* __restrict__ positions, AncestorBatchDev ab,
+                               int cand_base, int anc_base, int anc_chunk, KernelParams params,
+                               const float2* __restrict__ raw, const unsigned char* __restrict__ raw_count,
+                               float2* __restrict__ state, int* __restrict__ state_count,
+                               float* __restrict__ yaw_bins) {
+    int local = blockIdx.y;
+    int candidate = cand_base + local;
+    AncestorSet ancestors = ancestors_for(ab, candidate);
+    if (anc_base > 0 && ancestors.num <= anc_base) return;
+    int a_end = min(ancestors.num, anc_base + anc_chunk);
+    bool last = ancestors.num <= anc_base + anc_chunk;
+    int rays = params.theta_bins * params.rows_in_fov;
+    int per_block = (rays + gridDim.x - 1) / gridDim.x;
+    int r0 = blockIdx.x * per_block;
+    int r1 = min(rays, r0 + per_block);
+    float3 cam_pos = positions[candidate];
+
+    for (int idx = r0 + threadIdx.x; idx < r1; idx += blockDim.x) {
+        int theta_idx;
+        float sin_phi;
+        float3 ray_dir = fov_ray_dir(params, idx, &theta_idx, &sin_phi);
+
+        float2 skip_m[C1_MAX_SEGS];
+        int skip_count = 0;
+        size_t sbase = (size_t)local * C1_MAX_SEGS * rays + idx;
+        if (anc_base > 0) {
+            skip_count = state_count[(size_t)local * rays + idx];
+            for (int i = 0; i < skip_count; ++i) skip_m[i] = state[sbase + (size_t)i * rays];
+        }
+        for (int a = anc_base; a < a_end; ++a) {
+            size_t pair = (size_t)local * anc_chunk + (a - anc_base);
+            int n = raw_count[pair * rays + idx];
+            if (n == C1_RAW_OVERFLOW) {
+                ParentFrame parent = ancestor_frame(ancestors, a);
+                Ray ray = {cam_pos, ray_dir};
+                RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
+                C1MergeSink sink = {skip_m, &skip_count};
+                if (rp.valid) walk_skip_intervals(parent, rp, params, sink);
+            } else {
+                const float2* src = raw + pair * C1_RAW_PER_PAIR * rays + idx;
+                for (int j = 0; j < n; ++j) {
+                    if (skip_count < C1_MAX_SEGS) {
+                        float2 s = src[(size_t)j * rays];
+                        gpuray::insert_and_merge_interval(skip_m, &skip_count, C1_MAX_SEGS, s.x, s.y);
+                    }
+                }
+            }
+        }
+        if (!last) {
+            state_count[(size_t)local * rays + idx] = skip_count;
+            for (int i = 0; i < skip_count; ++i) state[sbase + (size_t)i * rays] = skip_m[i];
+            continue;
+        }
+
+        float2 skip_vox[C1_MAX_SEGS];
+        for (int i = 0; i < skip_count; ++i)
+            skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size_m, skip_m[i].y / params.voxel_size_m);
 
         float final_depth;
         MarchRay mray = {cam_pos, ray_dir, sin_phi};
+        SkipSet skips = {skip_vox, skip_count};
         float ray_gain = march_marginal_gain_traverse(m, mray, skips, params, &final_depth);
-        if (ray_gain > 0.0f) atomicAdd(&s_yaw_gains[theta_idx], ray_gain);
+        if (ray_gain > 0.0f) atomicAdd(&yaw_bins[(size_t)candidate * params.theta_bins + theta_idx], ray_gain);
     }
+}
+
+__global__ void c1_pick_and_render(MapContext m, const float3* __restrict__ positions, AncestorBatchDev ab,
+                                   GainResults out, KernelParams params, const float* __restrict__ yaw_bins,
+                                   const int* __restrict__ out_slot) {
+    __shared__ float s_yaw_gains[THETA_BINS_MAX];
+    __shared__ float s_best_yaw;
+    int candidate = blockIdx.x;
+    for (int t = threadIdx.x; t < params.theta_bins; t += blockDim.x)
+        s_yaw_gains[t] = yaw_bins[(size_t)candidate * params.theta_bins + t];
     __syncthreads();
 
-    __shared__ float s_best_yaw;
-    if (ray_id == 0) {
+    if (threadIdx.x == 0) {
         float max_gain, center;
         pick_yaw_window(s_yaw_gains, params, out.fixed_yaw, candidate, &max_gain, &center);
         out.gain[candidate] = max_gain;
@@ -290,7 +422,8 @@ __global__ void marginal_march_stage(MapContext m, const float3* __restrict__ po
 
     int buffer_rays = ab.cam.p_width * ab.cam.p_height;
     CameraPose pose = {positions[candidate], s_best_yaw};
-    generate_depth_buffer(m, ab.cam, pose, params, out.depth + (size_t)out_slot[candidate] * buffer_rays);
+    int wslot = out_slot ? out_slot[candidate] : candidate;
+    generate_depth_buffer(m, ab.cam, pose, params, out.depth + (size_t)wslot * buffer_rays);
 }
 
 static KernelParams params_of(const GpuSensor& cfg) {
@@ -604,24 +737,64 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     GainResults res;
     AncestorBatchDev ab = setup_batch(map, cands, anc, params, cam, &m, &mem, &res, fixed_yaws, d_pool, out_slot);
 
-    const int max_segs = 32;
-    const int chunk = min(mem.nc, SPLIT_CHUNK_CANDIDATES);
-    size_t nslots = (size_t)chunk * mem.rays;
-    float2* d_skips;
-    int* d_counts;
-    cudaMalloc(&d_skips,  nslots * max_segs * sizeof(float2));
-    cudaMalloc(&d_counts, nslots * sizeof(int));
+    int nc = mem.nc;
+    int rays = mem.rays;
+    int max_num = 0;
+    for (int c = 0; c < nc; ++c) max_num = max(max_num, anc.offsets[c + 1] - anc.offsets[c]);
 
-    int threads = min(mem.rays, MAX_THREADS_PER_BLOCK);
+    size_t pair_bytes  = (size_t)rays * (C1_RAW_PER_PAIR * sizeof(float2) + sizeof(unsigned char));
+    size_t state_bytes = (size_t)rays * (C1_MAX_SEGS * sizeof(float2) + sizeof(int));
+    int max_pairs = (int)max((size_t)1, kC1RawBudgetBytes / pair_bytes);
+    int anc_chunk, cand_chunk;
+    if (max_num <= max_pairs) {
+        anc_chunk  = max(max_num, 1);
+        cand_chunk = min(nc, max(1, max_pairs / anc_chunk));
+    } else {
+        cand_chunk = min(nc, max(1, (int)(kC1StateBudgetBytes / state_bytes)));
+        anc_chunk  = max(1, max_pairs / cand_chunk);
+    }
+    bool chunked_ancestors = anc_chunk < max_num;
+
+    size_t pairs = (size_t)cand_chunk * anc_chunk;
+    float2* d_raw = nullptr;
+    unsigned char* d_raw_count = nullptr;
+    float2* d_state = nullptr;
+    int* d_state_count = nullptr;
+    float* d_bins = nullptr;
+    cudaMalloc(&d_raw, pairs * C1_RAW_PER_PAIR * rays * sizeof(float2));
+    cudaMalloc(&d_raw_count, pairs * rays * sizeof(unsigned char));
+    if (chunked_ancestors) {
+        cudaMalloc(&d_state, (size_t)cand_chunk * C1_MAX_SEGS * rays * sizeof(float2));
+        cudaMalloc(&d_state_count, (size_t)cand_chunk * rays * sizeof(int));
+    }
+    cudaMalloc(&d_bins, (size_t)nc * params.theta_bins * sizeof(float));
+    cudaMemset(d_bins, 0, (size_t)nc * params.theta_bins * sizeof(float));
+
+    int sms = 1;
+    cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
+    int threads = min(rays, MAX_THREADS_PER_BLOCK);
+    int max_ray_blocks = (rays + threads - 1) / threads;
+
     cudaEvent_t t0, t1;
     cudaEventCreate(&t0);
     cudaEventCreate(&t1);
     cudaEventRecord(t0);
-    for (int c0 = 0; c0 < mem.nc; c0 += chunk) {
-        int blocks = min(chunk, mem.nc - c0);
-        marginal_skips_stage<<<blocks, threads>>>(mem.d_cand, ab, c0, params, d_skips, d_counts, max_segs);
-        marginal_march_stage<<<blocks, threads>>>(m, mem.d_cand, ab, c0, res, params, d_skips, d_counts, max_segs, mem.d_out_slot);
+    for (int c0 = 0; c0 < nc; c0 += cand_chunk) {
+        int cc = min(cand_chunk, nc - c0);
+        int chunk_max = 0;
+        for (int c = c0; c < c0 + cc; ++c) chunk_max = max(chunk_max, anc.offsets[c + 1] - anc.offsets[c]);
+        int ray_blocks = min(max_ray_blocks, max(1, (kC1BlocksPerSm * sms + cc - 1) / cc));
+        for (int a0 = 0; a0 < max(chunk_max, 1); a0 += anc_chunk) {
+            int ac = min(anc_chunk, chunk_max - a0);
+            if (ac > 0) {
+                c1_ancestor_intervals<<<dim3(ac, cc), threads>>>(mem.d_cand, ab, c0, a0, anc_chunk, params,
+                                                                  d_raw, d_raw_count);
+            }
+            c1_merge_march<<<dim3(ray_blocks, cc), threads>>>(m, mem.d_cand, ab, c0, a0, anc_chunk, params,
+                                                              d_raw, d_raw_count, d_state, d_state_count, d_bins);
+        }
     }
+    c1_pick_and_render<<<nc, threads>>>(m, mem.d_cand, ab, res, params, d_bins, mem.d_out_slot);
     cudaEventRecord(t1);
     cudaEventSynchronize(t1);
     if (kernel_ms) cudaEventElapsedTime(kernel_ms, t0, t1);
@@ -629,10 +802,13 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     cudaEventDestroy(t1);
 
     cudaError_t err = cudaGetLastError();
-    if (err != cudaSuccess) printf("CUDA split batch error: %s\n", cudaGetErrorString(err));
+    if (err != cudaSuccess) printf("CUDA C1 batch error: %s\n", cudaGetErrorString(err));
 
-    cudaFree(d_skips);
-    cudaFree(d_counts);
+    cudaFree(d_raw);
+    cudaFree(d_raw_count);
+    if (d_state) cudaFree(d_state);
+    if (d_state_count) cudaFree(d_state_count);
+    cudaFree(d_bins);
     teardown_batch(mem, out);
 }
 
