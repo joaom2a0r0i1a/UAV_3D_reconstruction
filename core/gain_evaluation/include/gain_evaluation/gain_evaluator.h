@@ -192,6 +192,7 @@ class GainEvaluator {
 
     float* d_depth_pool_ = nullptr;
     int pool_capacity_ = 0;
+    GpuMarginalScratch marginal_scratch_ = {};
     int pool_per_ = 0;
 };
 

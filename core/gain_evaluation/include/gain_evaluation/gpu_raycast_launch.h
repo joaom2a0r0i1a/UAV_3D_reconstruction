@@ -36,6 +36,12 @@ static inline int angular_bins(float span, float step) {
 
 #define YAW_TIE_REL 1e-5
 
+static inline GAIN_HOST_DEVICE float yaw_window_gain(const float* bins, int theta_bins, int window_bins, int start) {
+    float gain = 0.0f;
+    for (int k = 0; k < window_bins; ++k) gain += bins[(start + k) % theta_bins];
+    return gain;
+}
+
 static inline GAIN_HOST_DEVICE int lowest_tied_yaw_start(const float* bins, int theta_bins, int window_bins) {
     double window = 0.0;
     for (int k = 0; k < window_bins; ++k) window += bins[k % theta_bins];
@@ -122,6 +128,15 @@ typedef struct {
     const int*   depth_idx;       ///< [total] depth pool slot per ancestor
 } GpuAncestorBatch;
 
+typedef struct {
+    void*  ptr;
+    size_t bytes;
+} GpuScratchBuffer;
+
+typedef struct {
+    GpuScratchBuffer intervals, counts, merged, merged_counts, ray_gains;
+} GpuMarginalScratch;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -140,7 +155,8 @@ void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands,
                                       GpuAncestorBatch anc, GpuResult out,
                                       GpuSensor cfg, float* kernel_ms,
                                       const float* fixed_yaws,
-                                      float* d_pool, const int* out_slot);
+                                      float* d_pool, const int* out_slot,
+                                      GpuMarginalScratch* scratch);
 
 void launch_absolute_gain_batch_fixed(GpuMap map, GpuCandidates cands, GpuResult out,
                                       GpuSensor cfg, const float* fixed_yaws, float* kernel_ms);
@@ -149,6 +165,7 @@ void launch_marginal_gain_fixed(GpuMap map, GpuVec3 cand, GpuAncestors ancestors
 
 void wrapper_depth_pool_ensure(float** d_pool, int* capacity, int need, int per);
 void wrapper_depth_pool_free(float* d_pool);
+void wrapper_marginal_scratch_free(GpuMarginalScratch* scratch);
 void wrapper_depth_slot_to_host(const float* d_pool, int slot, int per, float* host_out);
 
 void wrapper_cuda_malloc(uint8_t** dev_ptr, size_t size);

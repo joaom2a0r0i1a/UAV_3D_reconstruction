@@ -289,9 +289,7 @@ __device__ inline int window_start_bin_at_yaw(float yaw, float dtheta, float fov
 __device__ inline float window_gain_at_yaw(const float* s_yaw_gains, int theta_bins, int yaw_window_bins,
                                            float dtheta, float fov_y_rad, float yaw) {
     int start = window_start_bin_at_yaw(yaw, dtheta, fov_y_rad, theta_bins);
-    float g = 0.0f;
-    for (int k = 0; k < yaw_window_bins; ++k) g += s_yaw_gains[(start + k) % theta_bins];
-    return g;
+    return yaw_window_gain(s_yaw_gains, theta_bins, yaw_window_bins, start);
 }
 
 __device__ inline void insert_and_merge_interval(float2* intervals, int* count,

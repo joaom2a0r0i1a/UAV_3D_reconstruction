@@ -7,7 +7,6 @@
 #include <vector>
 #include <random>
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -149,17 +148,18 @@ static void run_and_report(uint8_t* d_map, const Batch& b, int N, int iters) {
     GpuResult oS = {gS.data(), yS.data(), nullptr};
     std::vector<int> out_slot;
     float* d_pool = make_pool(b, N, out_slot);
+    GpuMarginalScratch scratch = {};
 
     float ms = 0.0f;
     double sF = 0, sS = 0;
     launch_marginal_gain_batch_fused(map, cands, anc, oF, cfg, &ms, nullptr, d_pool, out_slot.data());
-    launch_marginal_gain_batch_split(map, cands, anc, oS, cfg, &ms, nullptr, d_pool, out_slot.data());
+    launch_marginal_gain_batch_split(map, cands, anc, oS, cfg, &ms, nullptr, d_pool, out_slot.data(), &scratch);
     for (int it = 0; it < iters; ++it) {
         launch_marginal_gain_batch_fused(map, cands, anc, oF, cfg, &ms, nullptr, d_pool, out_slot.data());
         sF += ms;
     }
     for (int it = 0; it < iters; ++it) {
-        launch_marginal_gain_batch_split(map, cands, anc, oS, cfg, &ms, nullptr, d_pool, out_slot.data());
+        launch_marginal_gain_batch_split(map, cands, anc, oS, cfg, &ms, nullptr, d_pool, out_slot.data(), &scratch);
         sS += ms;
     }
     double f = sF / iters, s = sS / iters;
@@ -171,6 +171,7 @@ static void run_and_report(uint8_t* d_map, const Batch& b, int N, int iters) {
     printf("%7d | %9d | %10.4f | %10.4f | %-6s | %.2e\n",
            N, total_N, f, s, f <= s ? "fused" : "split", d);
     wrapper_depth_pool_free(d_pool);
+    wrapper_marginal_scratch_free(&scratch);
 }
 
 static void verify_against_reference(uint8_t* d_map, const Batch& b, int N) {
@@ -187,10 +188,12 @@ static void verify_against_reference(uint8_t* d_map, const Batch& b, int N) {
     GpuResult oS = {gS.data(), yS.data(), nullptr};
     std::vector<int> out_slot;
     float* d_pool = make_pool(b, N, out_slot);
+    GpuMarginalScratch scratch = {};
     float ms = 0.0f;
     launch_marginal_gain_batch_fused(map, cands, anc, oF, cfg, &ms, nullptr, d_pool, out_slot.data());
-    launch_marginal_gain_batch_split(map, cands, anc, oS, cfg, &ms, nullptr, d_pool, out_slot.data());
+    launch_marginal_gain_batch_split(map, cands, anc, oS, cfg, &ms, nullptr, d_pool, out_slot.data(), &scratch);
     wrapper_depth_pool_free(d_pool);
+    wrapper_marginal_scratch_free(&scratch);
 
     double mF = 0, mS = 0, mFixed = 0, mSingle = 0;
     int nSingle = 0;
@@ -678,6 +681,13 @@ static void refcheck_tree(BaselineTree& t) {
     }
 }
 
+struct LevelTime {
+    int    ancestors;
+    int    width;
+    double wall_ms;
+    float  kernel_ms;
+};
+
 static double median_of(std::vector<double> v) {
     std::sort(v.begin(), v.end());
     return 0.5 * (v[(v.size() - 1) / 2] + v[v.size() / 2]);
@@ -796,7 +806,7 @@ static int run_baselines(int argc, char** argv) {
 
     const bool commit_observed = true;
     const bool fused_marginal_split = false;
-    const bool c1_marginal_split = true;
+    const bool ancestor_parallel_split = true;
     const bool gsp_one_parent_only = true;
     std::map<std::string, std::vector<double>> gain_of, yaw_of;
     for (const std::string& m : methods) {
@@ -810,7 +820,7 @@ static int run_baselines(int argc, char** argv) {
                 t.nodes[i]->gain = 0.0;
             }
             float kernel_ms = 0.0f;
-            std::vector<std::array<double, 4>> level_times;
+            std::vector<LevelTime> level_times;
             auto w0 = std::chrono::steady_clock::now();
             if (m == "hash") {
                 std::vector<rrt_star::Node*> ordered(t.nodes);
@@ -828,19 +838,19 @@ static int run_baselines(int argc, char** argv) {
             } else if (m == "dfs") {
                 ev.computeMarginalGainsCPU_DFS(t.nodes, t.map, optimize_yaw);
             } else if ((m == "gpu" || m == "gpusplit") && per_level_timing) {
-                const bool split = (m == "gpusplit") ? c1_marginal_split : fused_marginal_split;
+                const bool split = (m == "gpusplit") ? ancestor_parallel_split : fused_marginal_split;
                 for (const auto& lv : per_level) {
                     float level_kernel_ms = 0.0f;
                     auto l0 = std::chrono::steady_clock::now();
                     ev.computeMarginalGainsBatched(lv.second, optimize_yaw, split, level_kernel_ms, ancestor_cull);
                     double level_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - l0).count();
                     kernel_ms += level_kernel_ms;
-                    level_times.push_back({(double)lv.first, (double)lv.second.size(), level_ms, (double)level_kernel_ms});
+                    level_times.push_back({lv.first, (int)lv.second.size(), level_ms, level_kernel_ms});
                 }
             } else if (m == "gpu") {
                 ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, fused_marginal_split, kernel_ms);
             } else if (m == "gpusplit") {
-                ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, c1_marginal_split, kernel_ms, ancestor_cull);
+                ev.computeMarginalGainsBatched(t.nodes, optimize_yaw, ancestor_parallel_split, kernel_ms, ancestor_cull);
             } else if (m == "gpugsp") {
                 ev.computeMarginalGains(t.nodes, optimize_yaw, gsp_one_parent_only);
             } else {
@@ -854,8 +864,9 @@ static int run_baselines(int argc, char** argv) {
             }
             if (rep > 0 && is_gpu) {
                 printf("RUN %s %d %.3f %.3f\n", m.c_str(), rep, wall, kernel_ms);
-                for (const std::array<double, 4>& lt : level_times) {
-                    printf("LEVEL %s %d %d %d %.3f %.3f\n", m.c_str(), rep, (int)lt[0], (int)lt[1], lt[2], lt[3]);
+                for (const LevelTime& level : level_times) {
+                    printf("LEVEL %s %d %d %d %.3f %.3f\n", m.c_str(), rep, level.ancestors, level.width,
+                           level.wall_ms, level.kernel_ms);
                 }
             }
             if (rep > 0 && records) {

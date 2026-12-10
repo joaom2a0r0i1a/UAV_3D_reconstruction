@@ -81,6 +81,7 @@ GainEvaluator::~GainEvaluator() {
         wrapper_depth_pool_free(d_depth_pool_);
         d_depth_pool_ = nullptr;
     }
+    wrapper_marginal_scratch_free(&marginal_scratch_);
 }
 
 static constexpr int kPackBitsPerAxis = 21;
@@ -151,9 +152,7 @@ std::pair<double, double> GainEvaluator::pickYawWindow(const std::vector<float>&
     int best_idx = 0;
     if (!std::isnan(fixed_yaw)) {
         best_idx = cpu_window_start_bin(fixed_yaw, fov_y_rad_, dtheta_rad, theta_bins);
-        for (int k = 0; k < sectors; ++k) {
-            max_gain += yaw_gains[(best_idx + k) % theta_bins];
-        }
+        max_gain = yaw_window_gain(yaw_gains.data(), theta_bins, sectors, best_idx);
         if (out_best_idx) {
             *out_best_idx = best_idx;
         }
@@ -161,9 +160,7 @@ std::pair<double, double> GainEvaluator::pickYawWindow(const std::vector<float>&
     }
 
     best_idx = lowest_tied_yaw_start(yaw_gains.data(), theta_bins, sectors);
-    for (int k = 0; k < sectors; ++k) {
-        max_gain += yaw_gains[(best_idx + k) % theta_bins];
-    }
+    max_gain = yaw_window_gain(yaw_gains.data(), theta_bins, sectors, best_idx);
     if (out_best_idx) {
         *out_best_idx = best_idx;
     }
@@ -1390,10 +1387,10 @@ static bool ancestorViewMisses(const AncestorView& v, const std::vector<float>& 
     const double qx = R[0] * d.x() + R[1] * d.y() + R[2] * d.z();
     const double qy = R[3] * d.x() + R[4] * d.y() + R[5] * d.z();
     const double qz = R[6] * d.x() + R[7] * d.y() + R[8] * d.z();
-    const double r = v.reach;
-    return qz < kParentNearPlane - r || qz > v.reach + r ||
-           (qx - v.tan_x * qz) * v.norm_x > r || (-qx - v.tan_x * qz) * v.norm_x > r ||
-           (qy - v.tan_y * qz) * v.norm_y > r || (-qy - v.tan_y * qz) * v.norm_y > r;
+    const double sphere_radius = v.reach;
+    return qz < kParentNearPlane - sphere_radius || qz > v.reach + sphere_radius ||
+           (qx - v.tan_x * qz) * v.norm_x > sphere_radius || (-qx - v.tan_x * qz) * v.norm_x > sphere_radius ||
+           (qy - v.tan_y * qz) * v.norm_y > sphere_radius || (-qy - v.tan_y * qz) * v.norm_y > sphere_radius;
 }
 
 void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node*>& nodes,
@@ -1461,7 +1458,8 @@ void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node
         float ms = 0.0f;
         const float* fy = optimize_yaw ? nullptr : fixed_yaws.data();
         if (marginal_split) {
-            launch_marginal_gain_batch_split(gpuMap(), cands, anc, out, gpuSensor(), &ms, fy, d_depth_pool_, out_slot.data());
+            launch_marginal_gain_batch_split(gpuMap(), cands, anc, out, gpuSensor(), &ms, fy, d_depth_pool_, out_slot.data(),
+                                             &marginal_scratch_);
         } else {
             launch_marginal_gain_batch_fused(gpuMap(), cands, anc, out, gpuSensor(), &ms, fy, d_depth_pool_, out_slot.data());
         }
