@@ -1358,8 +1358,6 @@ void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nod
     }
 }
 
-static constexpr double kParentNearPlane = 0.1;
-
 struct AncestorView {
     double reach;
     double tan_x, tan_y;

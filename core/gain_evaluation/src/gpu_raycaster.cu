@@ -617,7 +617,6 @@ static AncestorBatchDev setup_batch(const GpuMap& map, const GpuCandidates& cand
 
     mem->rays = rays;
     mem->nc = nc;
-    mem->per = per;
 
     *m = context_of(map);
     *out = GainResults{mem->d_gain, mem->d_yaw_out, nullptr, d_pool};
@@ -795,10 +794,6 @@ extern "C" void wrapper_marginal_scratch_free(GpuMarginalScratch* scratch) {
         buffer->ptr = nullptr;
         buffer->bytes = 0;
     }
-}
-
-extern "C" void wrapper_depth_slot_to_host(const float* d_pool, int slot, int per, float* host_out) {
-    cudaMemcpy(host_out, d_pool + (size_t)slot * per, per * sizeof(float), cudaMemcpyDeviceToHost);
 }
 
 extern "C" void wrapper_cuda_malloc(uint8_t** dev_ptr, size_t size) {

@@ -111,7 +111,6 @@ struct BatchDeviceMem {
     int*    d_out_slot;
     int     rays;
     int     nc;
-    size_t  per;
 };
 
 struct Ray {
@@ -218,16 +217,6 @@ __device__ inline Dda3 dda3_init(float3 g, float3 dir) {
 
     d.t = 0.0f;
     return d;
-}
-
-__device__ inline void dda3_reseat(Dda3& d, float3 g, float t) {
-    d.ix = floor(g.x);
-    d.iy = floor(g.y);
-    d.iz = floor(g.z);
-    d.tMaxX = ((d.stepX > 0) ? (d.ix + 1.0f - g.x) * d.tDeltaX : (g.x - d.ix) * d.tDeltaX) + t;
-    d.tMaxY = ((d.stepY > 0) ? (d.iy + 1.0f - g.y) * d.tDeltaY : (g.y - d.iy) * d.tDeltaY) + t;
-    d.tMaxZ = ((d.stepZ > 0) ? (d.iz + 1.0f - g.z) * d.tDeltaZ : (g.z - d.iz) * d.tDeltaZ) + t;
-    d.t = t;
 }
 
 __device__ inline float dda3_t_exit(const Dda3& d) {
@@ -403,7 +392,7 @@ __device__ inline RayProjection project_ray_into_parent(const ParentFrame& paren
     RayProjection rp;
     rp.valid = false;
 
-    const float z_near = 0.1f;
+    const float z_near = (float)kParentNearPlane;
     const float z_far  = max_dist;
 
     float3 diff = make_float3(ray.origin.x - parent.pos.x,
