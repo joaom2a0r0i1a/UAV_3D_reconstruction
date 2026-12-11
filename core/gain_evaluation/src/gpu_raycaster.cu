@@ -8,7 +8,7 @@
 #include <gain_evaluation/gpu_raycast_math.cuh>
 #include <gain_evaluation/gpu_raycast_launch.h>
 
-#define STORED_INTERVALS_OVERFLOW 255
+constexpr int kStoredIntervalsOverflow = 255;
 
 static const size_t kStoredIntervalBudgetBytes = (size_t)512 << 20;
 static const size_t kMergeStateBudgetBytes     = (size_t)256 << 20;
@@ -136,22 +136,19 @@ __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* _
         float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
         float3 cam_pos = positions[candidate];
 
-        float2 skip_m[MAX_SKIP_INTERVALS];
-        int skip_count = 0;
+        float2 seen_m[kMaxSeenIntervals];
+        int seen_count = 0;
         Ray ray = {cam_pos, ray_dir};
-        IntervalSink skip_out = {nullptr, 0, 0, skip_m, &skip_count};
-        compute_multi_segment_skip_distance(ancestors, ray, params, skip_out);
+        IntervalSink seen_out = {nullptr, 0, 0, seen_m, &seen_count};
+        compute_multi_segment_seen_intervals(ancestors, ray, params, seen_out);
 
-        float2 skip_vox[MAX_SKIP_INTERVALS];
-        for (int i = 0; i < skip_count; ++i) {
-            skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size_m,
-                                      skip_m[i].y / params.voxel_size_m);
-        }
+        float2 seen_vox[kMaxSeenIntervals];
+        metres_to_voxels(seen_m, seen_count, params.voxel_size_m, seen_vox);
 
         float final_depth;
         MarchRay mray = {cam_pos, ray_dir, sin_phi};
-        SkipSet skips = {skip_vox, skip_count};
-        float ray_gain = march_marginal_gain_traverse(m, mray, skips, params, &final_depth);
+        SeenSet seen = {seen_vox, seen_count};
+        float ray_gain = march_marginal_gain_traverse(m, mray, seen, params, &final_depth);
 
         out.depth_scratch[candidate * rays_per_candidate + idx] = final_depth;
         if (ray_gain > 0.0f) atomicAdd(&s_yaw_gains[theta_idx], ray_gain);
@@ -197,20 +194,19 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
         float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
         float3 cam_pos = positions[candidate];
 
-        float2 skip_m[MAX_SKIP_INTERVALS];
-        int skip_count = 0;
+        float2 seen_m[kMaxSeenIntervals];
+        int seen_count = 0;
         Ray ray = {cam_pos, ray_dir};
-        IntervalSink skip_out = {nullptr, 0, 0, skip_m, &skip_count};
-        compute_multi_segment_skip_distance(ancestors, ray, params, skip_out);
+        IntervalSink seen_out = {nullptr, 0, 0, seen_m, &seen_count};
+        compute_multi_segment_seen_intervals(ancestors, ray, params, seen_out);
 
-        float2 skip_vox[MAX_SKIP_INTERVALS];
-        for (int i = 0; i < skip_count; ++i)
-            skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size_m, skip_m[i].y / params.voxel_size_m);
+        float2 seen_vox[kMaxSeenIntervals];
+        metres_to_voxels(seen_m, seen_count, params.voxel_size_m, seen_vox);
 
         float final_depth;
         MarchRay mray = {cam_pos, ray_dir, sin_phi};
-        SkipSet skips = {skip_vox, skip_count};
-        float ray_gain = march_marginal_gain_traverse(m, mray, skips, params, &final_depth);
+        SeenSet seen = {seen_vox, seen_count};
+        float ray_gain = march_marginal_gain_traverse(m, mray, seen, params, &final_depth);
         if (ray_gain > 0.0f) atomicAdd(&s_yaw_gains[theta_idx], ray_gain);
     }
     __syncthreads();
@@ -253,7 +249,7 @@ __device__ inline size_t chunk_pair(const AncestorChunk& chunk, int local, int a
 }
 
 __device__ inline size_t stored_interval_slot(size_t pair, int rays, int idx) {
-    return pair * STORED_INTERVALS_PER_PAIR * rays + idx;
+    return pair * kStoredIntervalsPerPair * rays + idx;
 }
 
 __device__ inline float fov_phi(const KernelParams& params, int idx) {
@@ -281,9 +277,9 @@ __global__ void collect_ancestor_intervals(const float3* __restrict__ positions,
         Ray ray = {cam_pos, fov_ray_dir(params, idx)};
         RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
         IntervalSink sink = {stored.intervals + stored_interval_slot(pair, rays, idx), (size_t)rays, 0, nullptr, nullptr};
-        if (rp.valid) walk_skip_intervals(parent, rp, params, sink);
+        if (rp.valid) walk_seen_intervals(parent, rp, params, sink);
         stored.counts[pair * rays + idx] =
-            (unsigned char)(sink.n <= STORED_INTERVALS_PER_PAIR ? sink.n : STORED_INTERVALS_OVERFLOW);
+            (unsigned char)(sink.n <= kStoredIntervalsPerPair ? sink.n : kStoredIntervalsOverflow);
     }
 }
 
@@ -305,46 +301,45 @@ __global__ void merge_intervals_and_march(MapContext m, const float3* __restrict
     for (int idx = r0 + threadIdx.x; idx < r1; idx += blockDim.x) {
         float3 ray_dir = fov_ray_dir(params, idx);
 
-        float2 skip_m[MAX_SKIP_INTERVALS];
-        int skip_count = 0;
-        size_t merged_base = (size_t)local * MAX_SKIP_INTERVALS * rays + idx;
+        float2 seen_m[kMaxSeenIntervals];
+        int seen_count = 0;
+        size_t merged_base = (size_t)local * kMaxSeenIntervals * rays + idx;
         if (chunk.anc_base > 0) {
-            skip_count = stored.merged_counts[(size_t)local * rays + idx];
-            for (int i = 0; i < skip_count; ++i) skip_m[i] = stored.merged[merged_base + (size_t)i * rays];
+            seen_count = stored.merged_counts[(size_t)local * rays + idx];
+            for (int i = 0; i < seen_count; ++i) seen_m[i] = stored.merged[merged_base + (size_t)i * rays];
         }
         for (int a = chunk.anc_base; a < a_end; ++a) {
             size_t pair = chunk_pair(chunk, local, a);
             int n = stored.counts[pair * rays + idx];
-            if (n == STORED_INTERVALS_OVERFLOW) {
+            if (n == kStoredIntervalsOverflow) {
                 ParentFrame parent = ancestor_frame(ancestors, a);
                 Ray ray = {cam_pos, ray_dir};
                 RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
-                IntervalSink sink = {nullptr, 0, 0, skip_m, &skip_count};
-                if (rp.valid) walk_skip_intervals(parent, rp, params, sink);
+                IntervalSink sink = {nullptr, 0, 0, seen_m, &seen_count};
+                if (rp.valid) walk_seen_intervals(parent, rp, params, sink);
             } else {
                 const float2* src = stored.intervals + stored_interval_slot(pair, rays, idx);
                 for (int j = 0; j < n; ++j) {
-                    if (skip_count < MAX_SKIP_INTERVALS) {
+                    if (seen_count < kMaxSeenIntervals) {
                         float2 s = src[(size_t)j * rays];
-                        gpuray::insert_and_merge_interval(skip_m, &skip_count, MAX_SKIP_INTERVALS, s.x, s.y);
+                        gpuray::insert_and_merge_interval(seen_m, &seen_count, kMaxSeenIntervals, s.x, s.y);
                     }
                 }
             }
         }
         if (!last) {
-            stored.merged_counts[(size_t)local * rays + idx] = skip_count;
-            for (int i = 0; i < skip_count; ++i) stored.merged[merged_base + (size_t)i * rays] = skip_m[i];
+            stored.merged_counts[(size_t)local * rays + idx] = seen_count;
+            for (int i = 0; i < seen_count; ++i) stored.merged[merged_base + (size_t)i * rays] = seen_m[i];
             continue;
         }
 
-        float2 skip_vox[MAX_SKIP_INTERVALS];
-        for (int i = 0; i < skip_count; ++i)
-            skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size_m, skip_m[i].y / params.voxel_size_m);
+        float2 seen_vox[kMaxSeenIntervals];
+        metres_to_voxels(seen_m, seen_count, params.voxel_size_m, seen_vox);
 
         float final_depth;
         MarchRay mray = {cam_pos, ray_dir, sinf(fov_phi(params, idx))};
-        SkipSet skips = {skip_vox, skip_count};
-        ray_gains[(size_t)candidate * rays + idx] = march_marginal_gain_traverse(m, mray, skips, params, &final_depth);
+        SeenSet seen = {seen_vox, seen_count};
+        ray_gains[(size_t)candidate * rays + idx] = march_marginal_gain_traverse(m, mray, seen, params, &final_depth);
     }
 }
 
@@ -696,8 +691,8 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     int rays = mem.rays;
     int max_num = max_ancestor_count(anc.offsets, 0, nc);
 
-    size_t pair_bytes  = (size_t)rays * (STORED_INTERVALS_PER_PAIR * sizeof(float2) + sizeof(unsigned char));
-    size_t state_bytes = (size_t)rays * (MAX_SKIP_INTERVALS * sizeof(float2) + sizeof(int));
+    size_t pair_bytes  = (size_t)rays * (kStoredIntervalsPerPair * sizeof(float2) + sizeof(unsigned char));
+    size_t state_bytes = (size_t)rays * (kMaxSeenIntervals * sizeof(float2) + sizeof(int));
     int max_pairs = (int)max((size_t)1, kStoredIntervalBudgetBytes / pair_bytes);
     int anc_chunk, cand_chunk;
     if (max_num <= max_pairs) {
@@ -712,14 +707,14 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     size_t pairs = (size_t)cand_chunk * anc_chunk;
     StoredIntervals stored;
     stored.intervals = static_cast<float2*>(
-        scratch_at_least(&scratch->intervals, pairs * STORED_INTERVALS_PER_PAIR * rays * sizeof(float2)));
+        scratch_at_least(&scratch->intervals, pairs * kStoredIntervalsPerPair * rays * sizeof(float2)));
     stored.counts = static_cast<unsigned char*>(
         scratch_at_least(&scratch->counts, pairs * rays * sizeof(unsigned char)));
     stored.merged = nullptr;
     stored.merged_counts = nullptr;
     if (chunked_ancestors) {
         stored.merged = static_cast<float2*>(
-            scratch_at_least(&scratch->merged, (size_t)cand_chunk * MAX_SKIP_INTERVALS * rays * sizeof(float2)));
+            scratch_at_least(&scratch->merged, (size_t)cand_chunk * kMaxSeenIntervals * rays * sizeof(float2)));
         stored.merged_counts = static_cast<int*>(
             scratch_at_least(&scratch->merged_counts, (size_t)cand_chunk * rays * sizeof(int)));
     }

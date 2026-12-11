@@ -9,8 +9,8 @@
 #include <gain_evaluation/gpu_raycast_launch.h>
 
 #define MAX_THREADS_PER_BLOCK 512
-#define MAX_SKIP_INTERVALS 32
-#define STORED_INTERVALS_PER_PAIR 4
+constexpr int kMaxSeenIntervals       = 32;
+constexpr int kStoredIntervalsPerPair = 4;
 
 struct KernelParams {
     float voxel_size_m;
@@ -130,7 +130,7 @@ struct CameraPose {
     float  yaw;
 };
 
-struct SkipSet {
+struct SeenSet {
     const float2* intervals_vox;
     int           count;
 };
@@ -457,19 +457,19 @@ __device__ inline RayProjection project_ray_into_parent(const ParentFrame& paren
 }
 
 __device__ inline bool interval_sink_open(const IntervalSink& sink) {
-    return sink.merged == nullptr || *sink.merged_count < MAX_SKIP_INTERVALS;
+    return sink.merged == nullptr || *sink.merged_count < kMaxSeenIntervals;
 }
 
 __device__ inline void interval_sink_add(IntervalSink& sink, float a, float b) {
     if (sink.merged) {
-        gpuray::insert_and_merge_interval(sink.merged, sink.merged_count, MAX_SKIP_INTERVALS, a, b);
+        gpuray::insert_and_merge_interval(sink.merged, sink.merged_count, kMaxSeenIntervals, a, b);
         return;
     }
-    if (sink.n < STORED_INTERVALS_PER_PAIR) sink.stored[sink.n * sink.stride] = make_float2(a, b);
+    if (sink.n < kStoredIntervalsPerPair) sink.stored[sink.n * sink.stride] = make_float2(a, b);
     ++sink.n;
 }
 
-__device__ inline void walk_skip_intervals(const ParentFrame& parent, const RayProjection& rp,
+__device__ inline void walk_seen_intervals(const ParentFrame& parent, const RayProjection& rp,
                                            const KernelParams& params, IntervalSink& sink) {
     gpuray::Dda2 d = rp.dda;
     float margin = 0.35f * params.voxel_size_m;
@@ -535,14 +535,20 @@ __device__ inline void walk_skip_intervals(const ParentFrame& parent, const RayP
     }
 }
 
-__device__ inline void compute_multi_segment_skip_distance(const AncestorSet& ancestors, Ray ray,
-                                                           const KernelParams& params, IntervalSink sink) {
+__device__ inline void compute_multi_segment_seen_intervals(const AncestorSet& ancestors, Ray ray,
+                                                            const KernelParams& params, IntervalSink sink) {
     *sink.merged_count = 0;
     for (int a = 0; a < ancestors.num; ++a) {
         ParentFrame parent = ancestor_frame(ancestors, a);
         RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
-        if (rp.valid) walk_skip_intervals(parent, rp, params, sink);
+        if (rp.valid) walk_seen_intervals(parent, rp, params, sink);
     }
+}
+
+__device__ inline void metres_to_voxels(const float2* intervals_m, int count, float voxel_size_m,
+                                        float2* intervals_vox) {
+    for (int i = 0; i < count; ++i)
+        intervals_vox[i] = make_float2(intervals_m[i].x / voxel_size_m, intervals_m[i].y / voxel_size_m);
 }
 
 __device__ inline float march_first_hit(const MapContext& m, float3 origin, float3 dir,
@@ -582,16 +588,16 @@ __device__ inline float march_gain_basic(const MapContext& m, const MarchRay& ra
 }
 
 __device__ inline float march_marginal_gain_traverse(const MapContext& m, const MarchRay& ray,
-                                                     SkipSet skips, const KernelParams& p,
+                                                     SeenSet seen, const KernelParams& p,
                                                      float* out_final_depth) {
     gpuray::Dda3 d = gpuray::dda3_init(gpuray::world_to_voxel(ray.origin, m.origin, p.voxel_size_m), ray.dir);
     float max_t = p.gain_range_m / p.voxel_size_m;
     float final_depth = p.gain_range_m;
-    int current_skip_idx = 0;
+    int current_seen_idx = 0;
     float ray_gain = 0.0f;
 
     for (int s = 0; s < gpuray::kMaxDdaSteps && d.t < max_t; ++s) {
-        while (current_skip_idx < skips.count && d.t >= skips.intervals_vox[current_skip_idx].y) current_skip_idx++;
+        while (current_seen_idx < seen.count && d.t >= seen.intervals_vox[current_seen_idx].y) current_seen_idx++;
 
         uint8_t val = voxel_value_or_free(m, d.ix, d.iy, d.iz);
         if (val == V_OCCUPIED) {
@@ -599,13 +605,13 @@ __device__ inline float march_marginal_gain_traverse(const MapContext& m, const 
             break;
         }
         if (val == V_UNKNOWN) {
-            bool inside = (current_skip_idx < skips.count &&
-                           d.t >= skips.intervals_vox[current_skip_idx].x &&
-                           d.t <  skips.intervals_vox[current_skip_idx].y);
+            bool inside = (current_seen_idx < seen.count &&
+                           d.t >= seen.intervals_vox[current_seen_idx].x &&
+                           d.t <  seen.intervals_vox[current_seen_idx].y);
             if (!inside) {
                 float t_exit = fminf(gpuray::dda3_t_exit(d), max_t);
-                if (current_skip_idx < skips.count && t_exit > skips.intervals_vox[current_skip_idx].x) {
-                    t_exit = fminf(t_exit, skips.intervals_vox[current_skip_idx].x);
+                if (current_seen_idx < seen.count && t_exit > seen.intervals_vox[current_seen_idx].x) {
+                    t_exit = fminf(t_exit, seen.intervals_vox[current_seen_idx].x);
                 }
                 if (t_exit > d.t) ray_gain += ray_segment_gain(d.t, t_exit, ray.sin_phi, p);
             }
