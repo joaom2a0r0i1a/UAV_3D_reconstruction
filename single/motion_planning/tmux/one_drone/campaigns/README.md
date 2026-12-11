@@ -34,17 +34,19 @@ nothing in the repo.
 | `SUMMARY` | filename | decision summary written under `variants_logs/` |
 | `RESTORE` | `true` \| `false` | reset the exported settings to school / AEP marginal at the end (default true) |
 | `MAP_KEEP` | int | after evaluation keep every `MAP_KEEP`-th voxblox map and the last (default 5) |
+| `BENCH_SUITE` | suite names, e.g. `batch_check` \| `timing` \| `accuracy` | empty (default) runs without benchmark mode; set, it turns benchmark mode on and runs these suites (`planner_helpers.cpp` `runBenchSuite`) |
 | `CONDITIONS` | array | one line per condition (see below) |
 
 `VOXEL_SIZE` (default 0.2, or from the environment) can also be set in the conf.
 
 ## Condition format
 
-**AEP:** `label|gain|_|rrt_star|objective|N_max|N_termination|N_min_nodes`
+**AEP:** `label|gain|_|rrt_star|objective|N_max|N_termination|N_min_nodes|split`
 - `gain` = `abs` \| `marg` \| `control` (`control` = absolute gain)
 - `rrt_star` = `false` \| `true` (optional, default false)
 - `objective` = `expdecay` \| `rate_L` (optional, default expdecay)
 - node set (optional, empty keeps the world default)
+- `split` = `false` \| `true` (optional, default false): marginal gain on the ancestor-parallel path instead of the fused kernel
 
 **RH_NBVP:** `label|gain|nmax|nterm|step|fixed|optyaw|objective|horizon`
 - `gain` = `abs` \| `marg`
@@ -59,6 +61,7 @@ nothing in the repo.
 | conf | what it runs |
 |------|--------------|
 | `aep_smoke.conf`, `nbvp_smoke.conf` | one short run, pipeline check |
+| `aep_fused_check.conf`, `aep_split_check.conf` | one short AEP marginal run, fused or ancestor-parallel, each batch checked against the per-node reference (`[bench_batch_check]` in rosout) |
 | `aep_school_GL.conf`, `nbvp_school_GL.conf` | school, rate_L objective, absolute vs marginal |
 | `nbvp_school_yawopt.conf` | school RH-NBVP with yaw optimization, absolute vs marginal |
 | `nbvp_school_nmax_sweep.conf` | school RH-NBVP node-count sweep |

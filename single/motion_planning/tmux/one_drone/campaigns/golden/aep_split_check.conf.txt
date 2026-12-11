@@ -1,0 +1,20 @@
+### DRY-RUN — editing temp copies in <TMPD>, no launches, no real writes ###
+[TIME] AEP benchmark suite=batch_check
+==========================================================
+[TIME] CAMPAIGN aep_split_check.conf: world=school planner=aep N=1 T=410s voxel=0.2m early_stop=false
+[TIME] conditions: 1  keep=multi_series_split_check
+==========================================================
+[TIME] world -> school (grass_plane_school.world, spawn -22 0 0.5 0, uav_radius=1.5, AEP N=50/300, RH_NBVP N=50/300)
+[TIME] planner -> aep
+[TIME] AEP gain=marg (marginal_gain=true)
+[TIME] AEP objective=expdecay
+[TIME] PREFLIGHT OK, school / aep
+[TIME] ===== CHECK_SPLIT START (target N=1 x 410s, early_stop=false, spec=CHECK_SPLIT:false:true:gpu:true:true) =====
+       DRY: AEP_EARLY_STOP=false AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "CHECK_SPLIT" "1" "410" "CHECK_SPLIT:false:true:gpu:true:true"
+[TIME] === EVAL stage-1 per label (school GT=school eval_mode=gt evaluate=true evaluate_volume=false) ===
+       DRY: eval stage-1 CHECK_SPLIT (target_directory=data/CHECK_SPLIT gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-2 multi_series series_labels=CHECK_SPLIT eval_mode=gt evaluate=true evaluate_volume=false -> mv multi_series_evaluation -> multi_series_split_check
+
+### DRY-RUN diffs (temp copies vs repo) ###
+[TIME] === CAMPAIGN DONE — summary at <TMPD>/DECISION_SUMMARY_SPLIT_CHECK.txt ===

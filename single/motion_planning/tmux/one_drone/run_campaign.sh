@@ -57,6 +57,7 @@ KEEP_FOLDER=multi_series_evaluation
 SUMMARY=DECISION_SUMMARY.txt
 RESTORE=true
 MAP_KEEP=5
+BENCH_SUITE=""
 CONDITIONS=()
 # shellcheck disable=SC1090
 source "$CONF"
@@ -242,10 +243,10 @@ complete_run(){
 }
 
 # ---- One Condition Run ----
-# Run one condition, args label marginal_gain rrt_star
 run_cond(){
-  local label="$1" marg="$2" rrt="${3:-false}"
-  local spec="${label}:${rrt}:${marg}:gpu:false:false"
+  local label="$1" marg="$2" rrt="${3:-false}" split="${4:-false}" bench=false
+  [ -n "$BENCH_SUITE" ] && bench=true
+  local spec="${label}:${rrt}:${marg}:gpu:${split}:${bench}"
   log "===== $label START (target N=$N x ${T}s, early_stop=$EARLY_STOP, spec=$spec) ====="
   if [ "$DRY" = 1 ]; then
     echo "       DRY: AEP_EARLY_STOP=$EARLY_STOP AEP_EARLY_STOP_GRACE=$GRACE \\"
@@ -420,6 +421,10 @@ echo "=========================================================="
 STARTUP_TOL_S=50
 [ -n "$T" ] || T=$(($(world_time_limit "$WORLD") * 60 + STARTUP_TOL_S))
 export VOXEL_SIZE
+if [ -n "$BENCH_SUITE" ]; then
+  export AEP_BENCH_SUITE="$BENCH_SUITE"
+  log "AEP benchmark suite=$BENCH_SUITE"
+fi
 
 echo "==========================================================" | tee "$SUMMARY"
 log "CAMPAIGN $(basename "$CONF"): world=$WORLD planner=$PLANNER N=$N T=${T}s voxel=${VOXEL_SIZE}m early_stop=$EARLY_STOP" | tee -a "$SUMMARY"
@@ -448,6 +453,7 @@ if [ "$DO_RUN" = 1 ]; then
     gain="$f2"
     if [ "$PLANNER" = aep ]; then
       rrt="${f4:-false}"
+      split="${f9:-false}"
       set_aep_gain "$gain"
       export AEP_OBJECTIVE="${f5:-expdecay}"
       log "AEP objective=${f5:-expdecay}"
@@ -458,7 +464,7 @@ if [ "$DO_RUN" = 1 ]; then
       fi
       preflight "$WORLD" "$PLANNER"
       case "$gain" in marg) mspec=true ;; *) mspec=false ;; esac
-      run_cond "$label" "$mspec" "$rrt"
+      run_cond "$label" "$mspec" "$rrt" "$split"
     else
       nmax="$f3"
       nterm="$f4"
