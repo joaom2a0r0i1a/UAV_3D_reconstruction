@@ -1,0 +1,19 @@
+### DRY-RUN — editing temp copies in <TMPD>, no launches, no real writes ###
+==========================================================
+[TIME] CAMPAIGN aep_fused_full.conf: world=school planner=aep N=1 T=1850s voxel=0.2m early_stop=true
+[TIME] conditions: 1  keep=multi_series_fused_full
+==========================================================
+[TIME] world -> school (grass_plane_school.world, spawn -22 0 0.5 0, uav_radius=1.5, AEP N=50/300, RH_NBVP N=50/300)
+[TIME] planner -> aep
+[TIME] AEP gain=marg (marginal_gain=true)
+[TIME] AEP objective=expdecay
+[TIME] PREFLIGHT OK, school / aep
+[TIME] ===== FULL_FUSED START (target N=1 x 1850s, early_stop=true, spec=FULL_FUSED:false:true:gpu:false:false) =====
+       DRY: AEP_EARLY_STOP=true AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "FULL_FUSED" "1" "1850" "FULL_FUSED:false:true:gpu:false:false"
+[TIME] === EVAL stage-1 per label (school GT=school eval_mode=gt evaluate=true evaluate_volume=false) ===
+       DRY: eval stage-1 FULL_FUSED (target_directory=data/FULL_FUSED gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-2 multi_series series_labels=FULL_FUSED eval_mode=gt evaluate=true evaluate_volume=false -> mv multi_series_evaluation -> multi_series_fused_full
+
+### DRY-RUN diffs (temp copies vs repo) ###
+[TIME] === CAMPAIGN DONE — summary at <TMPD>/DECISION_SUMMARY_FUSED_FULL.txt ===
