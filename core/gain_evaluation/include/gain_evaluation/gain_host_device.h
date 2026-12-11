@@ -37,4 +37,4 @@ static inline GAIN_HOST_DEVICE int lowest_tied_yaw_start(const float* bins, int 
     return 0;
 }
 
-#endif  // GAIN_HOST_DEVICE_H
+#endif
