@@ -8,8 +8,6 @@
 #include <gain_evaluation/gpu_raycast_math.cuh>
 #include <gain_evaluation/gpu_raycast_launch.h>
 
-#define MAX_SKIP_INTERVALS 32
-#define STORED_INTERVALS_PER_PAIR 4
 #define STORED_INTERVALS_OVERFLOW 255
 
 static const size_t kStoredIntervalBudgetBytes = (size_t)512 << 20;
@@ -138,14 +136,13 @@ __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* _
         float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
         float3 cam_pos = positions[candidate];
 
-        const int MAX_SEGS = 32;
-        float2 skip_m[MAX_SEGS];
+        float2 skip_m[MAX_SKIP_INTERVALS];
         int skip_count = 0;
         Ray ray = {cam_pos, ray_dir};
-        SkipBuffer skip_out = {skip_m, &skip_count, MAX_SEGS};
+        IntervalSink skip_out = {nullptr, 0, 0, skip_m, &skip_count};
         compute_multi_segment_skip_distance(ancestors, ray, params, skip_out);
 
-        float2 skip_vox[MAX_SEGS];
+        float2 skip_vox[MAX_SKIP_INTERVALS];
         for (int i = 0; i < skip_count; ++i) {
             skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size_m,
                                       skip_m[i].y / params.voxel_size_m);
@@ -200,14 +197,13 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
         float3 ray_dir = gpuray::spherical_ray_dir(theta, phi);
         float3 cam_pos = positions[candidate];
 
-        const int MAX_SEGS = 32;
-        float2 skip_m[MAX_SEGS];
+        float2 skip_m[MAX_SKIP_INTERVALS];
         int skip_count = 0;
         Ray ray = {cam_pos, ray_dir};
-        SkipBuffer skip_out = {skip_m, &skip_count, MAX_SEGS};
+        IntervalSink skip_out = {nullptr, 0, 0, skip_m, &skip_count};
         compute_multi_segment_skip_distance(ancestors, ray, params, skip_out);
 
-        float2 skip_vox[MAX_SEGS];
+        float2 skip_vox[MAX_SKIP_INTERVALS];
         for (int i = 0; i < skip_count; ++i)
             skip_vox[i] = make_float2(skip_m[i].x / params.voxel_size_m, skip_m[i].y / params.voxel_size_m);
 
@@ -248,14 +244,6 @@ struct StoredIntervals {
     int*           merged_counts;
 };
 
-struct IntervalSink {
-    float2* stored;
-    size_t  stride;
-    int     n;
-    float2* merged;
-    int*    merged_count;
-};
-
 __device__ inline int rays_per_candidate(const KernelParams& params) {
     return params.theta_bins * params.rows_in_fov;
 }
@@ -266,85 +254,6 @@ __device__ inline size_t chunk_pair(const AncestorChunk& chunk, int local, int a
 
 __device__ inline size_t stored_interval_slot(size_t pair, int rays, int idx) {
     return pair * STORED_INTERVALS_PER_PAIR * rays + idx;
-}
-
-__device__ inline bool interval_sink_open(const IntervalSink& sink) {
-    return sink.merged == nullptr || *sink.merged_count < MAX_SKIP_INTERVALS;
-}
-
-__device__ inline void interval_sink_add(IntervalSink& sink, float a, float b) {
-    if (sink.merged) {
-        gpuray::insert_and_merge_interval(sink.merged, sink.merged_count, MAX_SKIP_INTERVALS, a, b);
-        return;
-    }
-    if (sink.n < STORED_INTERVALS_PER_PAIR) sink.stored[sink.n * sink.stride] = make_float2(a, b);
-    ++sink.n;
-}
-
-__device__ inline void walk_skip_intervals(const ParentFrame& parent, const RayProjection& rp,
-                                           const KernelParams& params, IntervalSink& sink) {
-    gpuray::Dda2 d = rp.dda;
-    float margin = 0.35f * params.voxel_size_m;
-    float current_t = 0.0f;
-    float segment_start_t = 0.0f;
-    bool is_building = false;
-    bool is_first_step = true;
-
-    while (current_t <= 1.0f) {
-        bool in_known_space = false;
-        float t_exact = current_t;
-        float t_exit = fminf((d.tMaxX < d.tMaxY) ? d.tMaxX : d.tMaxY, 1.0f);
-
-        if (d.x >= 0 && d.x < parent.cam.p_width && d.y >= 0 && d.y < parent.cam.p_height) {
-            float z_exit = 1.0f / (rp.inv_depth_start + t_exit * (rp.inv_depth_end - rp.inv_depth_start));
-            float parent_z = parent.depth[d.y * parent.cam.p_width + d.x];
-            if (parent_z >= 0.0f) {
-                in_known_space = (z_exit <= parent_z + margin);
-                if (!is_first_step && (is_building != in_known_space)) {
-                    float dw = rp.inv_depth_end - rp.inv_depth_start;
-                    if (fabsf(dw) > 1e-6f) {
-                        t_exact = (1.0f / (parent_z + margin) - rp.inv_depth_start) / dw;
-                        t_exact = fmaxf(current_t, fminf(t_exact, t_exit));
-                    }
-                }
-            }
-        }
-
-        if (is_first_step) {
-            is_building = in_known_space;
-            segment_start_t = 0.0f;
-            is_first_step = false;
-        }
-
-        if (is_building && !in_known_space) {
-            if (interval_sink_open(sink)) {
-                float a = segment_factor_to_metres(rp, segment_start_t);
-                float b = segment_factor_to_metres(rp, t_exact);
-                if (b > a + 1e-4f) interval_sink_add(sink, a, b);
-            }
-            is_building = false;
-        } else if (!is_building && in_known_space) {
-            is_building = true;
-            segment_start_t = t_exact;
-        }
-
-        if (d.x == d.x_end && d.y == d.y_end) break;
-        if (d.tMaxX < d.tMaxY) {
-            d.x += d.stepX;
-            current_t = d.tMaxX;
-            d.tMaxX += d.tDeltaX;
-        } else {
-            d.y += d.stepY;
-            current_t = d.tMaxY;
-            d.tMaxY += d.tDeltaY;
-        }
-    }
-
-    if (is_building && interval_sink_open(sink)) {
-        float a = segment_factor_to_metres(rp, segment_start_t);
-        float b = segment_factor_to_metres(rp, 1.0f);
-        if (b > a + 1e-4f) interval_sink_add(sink, a, b);
-    }
 }
 
 __device__ inline float fov_phi(const KernelParams& params, int idx) {

@@ -9,6 +9,8 @@
 #include <gain_evaluation/gpu_raycast_launch.h>
 
 #define MAX_THREADS_PER_BLOCK 512
+#define MAX_SKIP_INTERVALS 32
+#define STORED_INTERVALS_PER_PAIR 4
 
 struct KernelParams {
     float voxel_size_m;
@@ -133,10 +135,12 @@ struct SkipSet {
     int           count;
 };
 
-struct SkipBuffer {
-    float2* intervals_m;
-    int*    count;
-    int     capacity;
+struct IntervalSink {
+    float2* stored;
+    size_t  stride;
+    int     n;
+    float2* merged;
+    int*    merged_count;
 };
 
 struct Rect2 {
@@ -452,8 +456,21 @@ __device__ inline RayProjection project_ray_into_parent(const ParentFrame& paren
     return rp;
 }
 
-__device__ inline void accumulate_skip_intervals(const ParentFrame& parent, const RayProjection& rp,
-                                                 const KernelParams& params, SkipBuffer skips) {
+__device__ inline bool interval_sink_open(const IntervalSink& sink) {
+    return sink.merged == nullptr || *sink.merged_count < MAX_SKIP_INTERVALS;
+}
+
+__device__ inline void interval_sink_add(IntervalSink& sink, float a, float b) {
+    if (sink.merged) {
+        gpuray::insert_and_merge_interval(sink.merged, sink.merged_count, MAX_SKIP_INTERVALS, a, b);
+        return;
+    }
+    if (sink.n < STORED_INTERVALS_PER_PAIR) sink.stored[sink.n * sink.stride] = make_float2(a, b);
+    ++sink.n;
+}
+
+__device__ inline void walk_skip_intervals(const ParentFrame& parent, const RayProjection& rp,
+                                           const KernelParams& params, IntervalSink& sink) {
     gpuray::Dda2 d = rp.dda;
     float margin = 0.35f * params.voxel_size_m;
     float current_t = 0.0f;
@@ -488,12 +505,10 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
         }
 
         if (is_building && !in_known_space) {
-            if (*skips.count < skips.capacity) {
+            if (interval_sink_open(sink)) {
                 float a = segment_factor_to_metres(rp, segment_start_t);
                 float b = segment_factor_to_metres(rp, t_exact);
-                if (b > a + 1e-4f) {
-                    gpuray::insert_and_merge_interval(skips.intervals_m, skips.count, skips.capacity, a, b);
-                }
+                if (b > a + 1e-4f) interval_sink_add(sink, a, b);
             }
             is_building = false;
         } else if (!is_building && in_known_space) {
@@ -513,22 +528,20 @@ __device__ inline void accumulate_skip_intervals(const ParentFrame& parent, cons
         }
     }
 
-    if (is_building && *skips.count < skips.capacity) {
+    if (is_building && interval_sink_open(sink)) {
         float a = segment_factor_to_metres(rp, segment_start_t);
         float b = segment_factor_to_metres(rp, 1.0f);
-        if (b > a + 1e-4f) {
-            gpuray::insert_and_merge_interval(skips.intervals_m, skips.count, skips.capacity, a, b);
-        }
+        if (b > a + 1e-4f) interval_sink_add(sink, a, b);
     }
 }
 
 __device__ inline void compute_multi_segment_skip_distance(const AncestorSet& ancestors, Ray ray,
-                                                           const KernelParams& params, SkipBuffer skips) {
-    *skips.count = 0;
+                                                           const KernelParams& params, IntervalSink sink) {
+    *sink.merged_count = 0;
     for (int a = 0; a < ancestors.num; ++a) {
         ParentFrame parent = ancestor_frame(ancestors, a);
         RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
-        if (rp.valid) accumulate_skip_intervals(parent, rp, params, skips);
+        if (rp.valid) walk_skip_intervals(parent, rp, params, sink);
     }
 }
 
