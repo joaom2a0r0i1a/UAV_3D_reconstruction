@@ -61,6 +61,7 @@ nothing in the repo.
 | conf | what it runs |
 |------|--------------|
 | `aep_smoke.conf`, `nbvp_smoke.conf` | one short run, pipeline check |
+| `kaep_smoke.conf` | one short KAEP marginal run, kinodynamic planner and voxblox raycaster check |
 | `aep_fused_full.conf`, `aep_split_full.conf` | one full AEP marginal school exploration, fused or ancestor-parallel, benchmark off, to compare planning time |
 | `aep_fused_check.conf`, `aep_split_check.conf` | one short AEP marginal run, fused or ancestor-parallel, each batch checked against the per-node reference (`[bench_batch_check]` in rosout) |
 | `aep_school_GL.conf`, `nbvp_school_GL.conf` | school, rate_L objective, absolute vs marginal |
