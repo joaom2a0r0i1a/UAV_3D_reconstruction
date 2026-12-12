@@ -192,4 +192,4 @@ class GainEvaluator {
     int pool_per_ = 0;
 };
 
-#endif  // GAIN_EVALUATOR_H_
+#endif

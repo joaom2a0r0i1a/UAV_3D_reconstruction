@@ -622,4 +622,4 @@ __device__ inline void generate_depth_buffer(const MapContext& m, const gpuray::
     }
 }
 
-#endif  // GPU_RAYCAST_MATH_CUH
+#endif

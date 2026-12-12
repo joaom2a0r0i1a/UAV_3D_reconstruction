@@ -148,4 +148,4 @@ void wrapper_cuda_memcpy(void* dev_ptr, const void* host_ptr, size_t size);
 }
 #endif
 
-#endif  // GPU_RAYCAST_LAUNCH_H
+#endif
