@@ -45,10 +45,10 @@ static void synthesize(Batch& b, int nc, int max_depth, int D) {
 
     std::mt19937 rng(12345);
     size_t ncells = (size_t)D * D * D;
-    b.map.assign(ncells, V_UNKNOWN);
+    b.map.assign(ncells, kUnknown);
     std::uniform_int_distribution<size_t> cell(0, ncells - 1);
     for (size_t i = 0; i < ncells / 40; ++i) {
-        b.map[cell(rng)] = V_OCCUPIED;
+        b.map[cell(rng)] = kOccupied;
     }
 
     const float c = D * b.voxel * 0.5f;
@@ -265,21 +265,21 @@ static void run_cpucheck(int N) {
 
     Eigen::Vector3d origin(-6.0, -6.0, -1.0);
     Eigen::Vector3i dims(dim, dim, dim);
-    std::vector<uint8_t> flat((size_t)dim * dim * dim, V_UNKNOWN);
+    std::vector<uint8_t> flat((size_t)dim * dim * dim, kUnknown);
     for (int z = 0; z < dim; ++z) {
         for (int y = 0; y < dim; ++y) {
             for (int x = 0; x < dim; ++x) {
                 size_t i = (size_t)z * dim * dim + (size_t)y * dim + x;
                 uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)z * 83492791u);
                 h &= 0x7fffffffu;
-                uint8_t v = V_UNKNOWN;
+                uint8_t v = kUnknown;
                 if (h % 7 == 0) {
-                    v = V_OCCUPIED;
+                    v = kOccupied;
                 } else if (h % 3 == 0) {
-                    v = V_FREE;
+                    v = kFree;
                 }
                 flat[i] = v;
-                if (v == V_UNKNOWN) {
+                if (v == kUnknown) {
                     continue;
                 }
                 voxblox::Point p((float)(origin.x() + (x + 0.5) * vs),
@@ -288,7 +288,7 @@ static void run_cpucheck(int N) {
                 auto block = layer.allocateBlockPtrByCoordinates(p);
                 voxblox::TsdfVoxel* voxel = block->getVoxelPtrByCoordinates(p);
                 voxel->weight   = 1.0f;
-                voxel->distance = (v == V_OCCUPIED) ? 0.0f : (2.0f * vs);
+                voxel->distance = (v == kOccupied) ? 0.0f : (2.0f * vs);
             }
         }
     }
@@ -338,16 +338,16 @@ static void run_refcheck() {
     ev.setTsdfLayer(&layer);
     Eigen::Vector3d origin(-6.0, -6.0, -1.0);
     Eigen::Vector3i dims(dim, dim, dim);
-    std::vector<uint8_t> flat((size_t)dim * dim * dim, V_UNKNOWN);
+    std::vector<uint8_t> flat((size_t)dim * dim * dim, kUnknown);
     for (int z = 0; z < dim; ++z) {
         for (int y = 0; y < dim; ++y) {
             for (int x = 0; x < dim; ++x) {
                 size_t i = (size_t)z * dim * dim + (size_t)y * dim + x;
                 uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)z * 83492791u);
                 if ((h & 0x7fffffffu) % 7 == 0) {
-                    flat[i] = V_OCCUPIED;
+                    flat[i] = kOccupied;
                 } else if ((h & 0x7fffffffu) % 3 == 0) {
-                    flat[i] = V_FREE;
+                    flat[i] = kFree;
                 }
             }
         }
@@ -410,16 +410,16 @@ static void run_batchcheck() {
     ev.setTsdfLayer(&layer);
     Eigen::Vector3d origin(-6.0, -6.0, -1.0);
     Eigen::Vector3i dims(dim, dim, dim);
-    std::vector<uint8_t> flat((size_t)dim * dim * dim, V_UNKNOWN);
+    std::vector<uint8_t> flat((size_t)dim * dim * dim, kUnknown);
     for (int z = 0; z < dim; ++z) {
         for (int y = 0; y < dim; ++y) {
             for (int x = 0; x < dim; ++x) {
                 size_t i = (size_t)z * dim * dim + (size_t)y * dim + x;
                 uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)z * 83492791u);
                 if ((h & 0x7fffffffu) % 7 == 0) {
-                    flat[i] = V_OCCUPIED;
+                    flat[i] = kOccupied;
                 } else if ((h & 0x7fffffffu) % 3 == 0) {
-                    flat[i] = V_FREE;
+                    flat[i] = kFree;
                 }
             }
         }
@@ -568,7 +568,7 @@ static bool cell_is_free(const BaselineTree& t, float voxel, const Eigen::Vector
         return false;
     }
     size_t idx = (size_t)iz * t.dims.x() * t.dims.y() + (size_t)iy * t.dims.x() + ix;
-    return t.map[idx] != V_OCCUPIED;
+    return t.map[idx] != kOccupied;
 }
 
 static Eigen::Vector3d random_unit(std::mt19937& rng) {
@@ -643,16 +643,16 @@ static void refcheck_tree(BaselineTree& t) {
     const int dim = 60;
     t.origin = Eigen::Vector3d(-6.0, -6.0, -1.0);
     t.dims = Eigen::Vector3i(dim, dim, dim);
-    t.map.assign((size_t)dim * dim * dim, V_UNKNOWN);
+    t.map.assign((size_t)dim * dim * dim, kUnknown);
     for (int z = 0; z < dim; ++z) {
         for (int y = 0; y < dim; ++y) {
             for (int x = 0; x < dim; ++x) {
                 size_t i = (size_t)z * dim * dim + (size_t)y * dim + x;
                 uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)z * 83492791u);
                 if ((h & 0x7fffffffu) % 7 == 0) {
-                    t.map[i] = V_OCCUPIED;
+                    t.map[i] = kOccupied;
                 } else if ((h & 0x7fffffffu) % 3 == 0) {
-                    t.map[i] = V_FREE;
+                    t.map[i] = kFree;
                 }
             }
         }

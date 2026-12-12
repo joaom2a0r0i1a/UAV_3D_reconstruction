@@ -31,8 +31,6 @@ inline float snapToVoxelGrid(float coord, float voxel_size) {
     return std::floor(coord * (1.0f / voxel_size)) * voxel_size;
 }
 
-enum VoxelStatus {kUnknown = 0, kOccupied, kFree};
-
 class GainEvaluator {
   public:
     GainEvaluator(const ros::NodeHandle& nh_private);

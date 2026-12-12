@@ -7,10 +7,6 @@
 
 #include <gain_evaluation/gain_host_device.h>
 
-#define V_FREE     0
-#define V_OCCUPIED 1
-#define V_UNKNOWN  2
-
 #define THETA_BINS_MAX 640
 
 static const int   kAnchorBins   = 180;

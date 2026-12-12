@@ -2,6 +2,7 @@
 #define GAIN_HOST_DEVICE_H
 
 #include <math.h>
+#include <stdint.h>
 
 #ifdef __CUDACC__
 #define GAIN_HOST_DEVICE __host__ __device__
@@ -10,6 +11,8 @@
 #endif
 
 #define YAW_TIE_REL 1e-5
+
+enum VoxelStatus : uint8_t {kFree = 0, kOccupied = 1, kUnknown = 2};
 
 constexpr double kParentNearPlane = 0.1;
 constexpr float kGainCubicDiv = 6.0f;

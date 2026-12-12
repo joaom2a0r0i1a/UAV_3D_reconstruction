@@ -301,7 +301,7 @@ __device__ inline void insert_and_merge_interval(float2* intervals, int* count,
 }
 
 __device__ inline uint8_t voxel_value_or_free(const MapContext& m, int ix, int iy, int iz) {
-    if (!gpuray::in_bounds(ix, iy, iz, m.dim)) return V_FREE;
+    if (!gpuray::in_bounds(ix, iy, iz, m.dim)) return kFree;
     return m.map[voxel_flat_index(ix, iy, iz, m.dim.x, m.dim.y)];
 }
 
@@ -531,7 +531,7 @@ __device__ inline float march_first_hit(const MapContext& m, float3 origin, floa
     float max_t = p.gain_range_m / p.voxel_size_m;
     float final_depth = p.gain_range_m;
     for (int s = 0; s < gpuray::kMaxDdaSteps && d.t < max_t; ++s) {
-        if (voxel_value_or_free(m, d.ix, d.iy, d.iz) == V_OCCUPIED) {
+        if (voxel_value_or_free(m, d.ix, d.iy, d.iz) == kOccupied) {
             final_depth = d.t * p.voxel_size_m;
             break;
         }
@@ -548,11 +548,11 @@ __device__ inline float march_gain_basic(const MapContext& m, const MarchRay& ra
     *out_depth = p.gain_range_m;
     for (int s = 0; s < gpuray::kMaxDdaSteps && d.t < max_t; ++s) {
         uint8_t val = voxel_value_or_free(m, d.ix, d.iy, d.iz);
-        if (val == V_OCCUPIED) {
+        if (val == kOccupied) {
             *out_depth = d.t * p.voxel_size_m;
             break;
         }
-        if (val == V_UNKNOWN) {
+        if (val == kUnknown) {
             float t_exit = fminf(gpuray::dda3_t_exit(d), max_t);
             if (t_exit > d.t) ray_gain += ray_segment_gain(d.t * p.voxel_size_m, (t_exit - d.t) * p.voxel_size_m, p.dtheta_rad, ray.sin_phi, p.dphi_rad);
         }
@@ -574,11 +574,11 @@ __device__ inline float march_marginal_gain_traverse(const MapContext& m, const 
         while (current_seen_idx < seen.count && d.t >= seen.intervals_vox[current_seen_idx].y) current_seen_idx++;
 
         uint8_t val = voxel_value_or_free(m, d.ix, d.iy, d.iz);
-        if (val == V_OCCUPIED) {
+        if (val == kOccupied) {
             final_depth = d.t * p.voxel_size_m;
             break;
         }
-        if (val == V_UNKNOWN) {
+        if (val == kUnknown) {
             bool inside = (current_seen_idx < seen.count &&
                            d.t >= seen.intervals_vox[current_seen_idx].x &&
                            d.t <  seen.intervals_vox[current_seen_idx].y);

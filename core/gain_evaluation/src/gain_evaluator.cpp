@@ -234,7 +234,7 @@ std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eige
     origin_out = Eigen::Vector3d(ox, oy, oz);
     dim_out = Eigen::Vector3i(dx, dy, dz);
 
-    std::vector<uint8_t> grid(dx * dy * dz, V_UNKNOWN);
+    std::vector<uint8_t> grid(dx * dy * dz, kUnknown);
 
     voxblox::BlockIndexList blocks;
     tsdf_layer_->getAllAllocatedBlocks(&blocks);
@@ -268,9 +268,9 @@ std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eige
                 int flat_idx = voxel_flat_index(gx, gy, gz, dx, dy);
 
                 if (voxel.distance <= voxel_size_) {
-                    grid[flat_idx] = V_OCCUPIED;
+                    grid[flat_idx] = kOccupied;
                 } else {
-                    grid[flat_idx] = V_FREE;
+                    grid[flat_idx] = kFree;
                 }
             }
         }
@@ -315,7 +315,7 @@ sensor_msgs::PointCloud2 GainEvaluator::visualizeGpuMap(const std::vector<uint8_
                 int idx = voxel_flat_index(x, y, z, dim.x(), dim.y());
                 uint8_t val = map[idx];
 
-                if (val != V_OCCUPIED) {
+                if (val != kOccupied) {
                     continue;
                 }
 
@@ -487,9 +487,9 @@ std::pair<double, double> GainEvaluator::computeGainCPU_FlatMap(const std::vecto
                     int idx = voxel_flat_index(ix, iy, iz, cached_dim_.x(), cached_dim_.y());
                     uint8_t val = flat_map[idx];
 
-                    if (val == V_OCCUPIED) {
+                    if (val == kOccupied) {
                         break;
-                    } else if (val == V_UNKNOWN) {
+                    } else if (val == kUnknown) {
                         float t_exit = fminf(fminf(tMaxX, fminf(tMaxY, tMaxZ)), max_t);
                         if (t_exit > t) {
                             float dr = (t_exit - t) * voxel_size_;
@@ -873,9 +873,9 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
                 if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y && iz >= 0 && iz < dim_z) {
                     int flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
                     uint8_t global_val = flat_map[flat_idx];
-                    if (global_val == V_OCCUPIED) {
+                    if (global_val == kOccupied) {
                         break;
-                    } else if (global_val == V_UNKNOWN) {
+                    } else if (global_val == kUnknown) {
                         uint64_t key = pack_index(ix, iy, iz);
                         if (commit_observed) {
                             seen_keys_per_bin[t_idx].push_back(key);
@@ -1017,9 +1017,9 @@ void GainEvaluator::computeMarginalGainsCPU_DFS(const std::vector<rrt_star::Node
                         if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y && iz >= 0 && iz < dim_z) {
                             int flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
                             uint8_t global_val = flat_map[flat_idx];
-                            if (global_val == V_OCCUPIED) {
+                            if (global_val == kOccupied) {
                                 break;
-                            } else if (global_val == V_UNKNOWN) {
+                            } else if (global_val == kUnknown) {
                                 seen_per_bin[t_idx].push_back(flat_idx);
                                 if (count[flat_idx] == 0) {
                                     float t_exit = std::min({tMaxX, tMaxY, tMaxZ});
@@ -1183,7 +1183,7 @@ std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& p
 
                     uint8_t val = flat_map[flat_idx];
 
-                    if (val == V_OCCUPIED) {
+                    if (val == kOccupied) {
                         final_depth = t * dr;
                         break;
                     }

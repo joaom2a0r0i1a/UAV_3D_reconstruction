@@ -59,7 +59,7 @@ struct Grid {
 
     inline uint8_t at(int x, int y, int z) const {
         if (x < 0 || y < 0 || z < 0 || x >= dim.x() || y >= dim.y() || z >= dim.z()) {
-            return V_UNKNOWN;
+            return kUnknown;
         }
         return (*m)[(size_t)(z * dim.y() + y) * dim.x() + x];
     }
@@ -80,7 +80,7 @@ bool wallBetween(const Grid& g, const Eigen::Vector3d& a, const Eigen::Vector3d&
     const int n = std::max(1, (int)std::ceil(d.norm() / (g.vs * 0.5)));
     for (int i = 0; i <= n; ++i) {
         const Eigen::Vector3i c = g.idx(a + d * ((double)i / n));
-        if (g.at(c.x(), c.y(), c.z()) == V_OCCUPIED) {
+        if (g.at(c.x(), c.y(), c.z()) == kOccupied) {
             return true;
         }
     }
@@ -212,7 +212,7 @@ int main(int argc, char** argv) {
 
     size_t n_occ = 0, n_unk = 0, n_free = 0;
     for (uint8_t c : flat) {
-        (c == V_OCCUPIED ? n_occ : (c == V_UNKNOWN ? n_unk : n_free))++;
+        (c == kOccupied ? n_occ : (c == kUnknown ? n_unk : n_free))++;
     }
     const int p_w = (int)std::ceil((2.0 * 5.0 * std::tan(1.51844 * 0.5)) / ev.getVoxelSize());
     const int p_h = (int)std::ceil((2.0 * 5.0 * std::tan(1.01229 * 0.5)) / ev.getVoxelSize());
@@ -618,7 +618,7 @@ int main(int argc, char** argv) {
             for (int y = 0; y < dim.y(); ++y) {
                 for (int x = 0; x < dim.x(); ++x) {
                     const uint8_t c = grid.at(x, y, z);
-                    if (c == V_FREE) {
+                    if (c == kFree) {
                         continue;
                     }
                     const Eigen::Vector3d p = grid.centre(x, y, z);
@@ -628,7 +628,7 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     const float b[3] = {(float)p.x(), (float)p.y(), (float)p.z()};
-                    if (c == V_OCCUPIED) {
+                    if (c == kOccupied) {
                         fo.write((const char*)b, 12);
                         ++no;
                     } else {
@@ -645,21 +645,21 @@ int main(int argc, char** argv) {
         std::ofstream f(O + "/topdown.u8", std::ios::binary);
         const int z0 = std::max(0, (int)std::floor((0.4 - origin.z()) / grid.vs));
         const int z1 = std::min(dim.z() - 1, (int)std::ceil((2.0 - origin.z()) / grid.vs));
-        std::vector<uint8_t> col((size_t)dim.x() * dim.y(), V_UNKNOWN);
+        std::vector<uint8_t> col((size_t)dim.x() * dim.y(), kUnknown);
         for (int y = 0; y < dim.y(); ++y) {
             for (int x = 0; x < dim.x(); ++x) {
                 bool occ = false, fre = false;
                 for (int z = z0; z <= z1; ++z) {
                     const uint8_t c = grid.at(x, y, z);
-                    if (c == V_OCCUPIED) {
+                    if (c == kOccupied) {
                         occ = true;
                         break;
                     }
-                    if (c == V_FREE) {
+                    if (c == kFree) {
                         fre = true;
                     }
                 }
-                col[(size_t)y * dim.x() + x] = occ ? V_OCCUPIED : (fre ? V_FREE : V_UNKNOWN);
+                col[(size_t)y * dim.x() + x] = occ ? kOccupied : (fre ? kFree : kUnknown);
             }
         }
         f.write((const char*)col.data(), (std::streamsize)col.size());
