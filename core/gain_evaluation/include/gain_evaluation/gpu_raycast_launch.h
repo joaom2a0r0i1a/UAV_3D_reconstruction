@@ -16,13 +16,20 @@
 static const int   kAnchorBins   = 180;
 static const float kAnchorRange  = 5.0f;
 static const float kAnchorVoxel  = 0.2f;
-static const float kGainCubicDiv = 6.0f;
 
 static inline int theta_bins_for(float gain_range, float voxel_size) {
     int bins = (int)floorf(kAnchorBins * (gain_range / kAnchorRange) * (kAnchorVoxel / voxel_size) + 1e-3f);
     if (bins < 1) bins = 1;
     if (bins > THETA_BINS_MAX) bins = THETA_BINS_MAX;
     return bins;
+}
+
+static inline void angular_resolution(float gain_range, float voxel_size, int& theta_bins, float& dtheta_rad, float& dphi_rad) {
+    int bins = theta_bins_for(gain_range, voxel_size);
+
+    theta_bins = bins;
+    dtheta_rad = 2.0f * (float)M_PI / bins;
+    dphi_rad = 2.0f * (float)M_PI / bins;
 }
 
 static inline int angular_bins(float span, float step) {

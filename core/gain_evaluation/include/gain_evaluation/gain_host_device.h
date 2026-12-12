@@ -12,6 +12,17 @@
 #define YAW_TIE_REL 1e-5
 
 constexpr double kParentNearPlane = 0.1;
+constexpr float kGainCubicDiv = 6.0f;
+
+static inline GAIN_HOST_DEVICE int voxel_flat_index(int ix, int iy, int iz, int dim_x, int dim_y) {
+    return iz * (dim_x * dim_y) + iy * dim_x + ix;
+}
+
+static inline GAIN_HOST_DEVICE float ray_segment_gain(float r, float dr, float dtheta_rad, float sin_phi, float dphi_rad) {
+    float term1 = 2.0f * r * r * dr;
+    float term2 = (dr * dr * dr) / kGainCubicDiv;
+    return (term1 + term2) * dtheta_rad * sin_phi * sinf(dphi_rad * 0.5f);
+}
 
 static inline GAIN_HOST_DEVICE float yaw_window_gain(const float* bins, int theta_bins, int window_bins, int start) {
     float gain = 0.0f;

@@ -94,16 +94,6 @@ inline uint64_t GainEvaluator::pack_index(int x, int y, int z) {
            ((uint64_t)(z & kPackAxisMask));
 }
 
-static inline int voxel_flat_index(int ix, int iy, int iz, int dim_x, int dim_y) {
-    return iz * (dim_x * dim_y) + iy * dim_x + ix;
-}
-
-static inline float ray_segment_gain(float r, float dr, float dtheta_rad, float sin_phi, float dphi_rad) {
-    float term1 = 2.0f * r * r * dr;
-    float term2 = (dr * dr * dr) / kGainCubicDiv;
-    return (term1 + term2) * dtheta_rad * sin_phi * sinf(dphi_rad * 0.5f);
-}
-
 static int cpu_window_start_bin(double yaw, float fov_y_rad, float dtheta_rad, int theta_bins) {
     int start = (int)std::floor(((float)yaw - 0.5f * fov_y_rad + (float)M_PI) / dtheta_rad + 0.5f);
     return ((start % theta_bins) + theta_bins) % theta_bins;
@@ -120,17 +110,9 @@ GpuSensor GainEvaluator::gpuSensor() const {
                      (float)(camera_pitch_ * M_PI / 180.0)};
 }
 
-void GainEvaluator::angularResolution(float& dtheta_rad, float& dphi_rad, int& theta_bins) const {
-    int bins = theta_bins_for(r_max_, voxel_size_);
-
-    theta_bins = bins;
-    dtheta_rad = 2.0f * (float)M_PI / bins;
-    dphi_rad = 2.0f * (float)M_PI / bins;
-}
-
 GainEvaluator::ScanParams GainEvaluator::scanParams() const {
     ScanParams s;
-    angularResolution(s.dtheta, s.dphi, s.theta_bins);
+    angular_resolution(r_max_, voxel_size_, s.theta_bins, s.dtheta, s.dphi);
     float camera_pitch = (float)(camera_pitch_ * M_PI / 180.0);
     float phi_center = ((float)M_PI * 0.5f) + camera_pitch;
     s.phi_start = phi_center - (fov_p_rad_ * 0.5f);

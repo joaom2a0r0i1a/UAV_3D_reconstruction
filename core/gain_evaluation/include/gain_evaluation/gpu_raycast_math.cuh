@@ -189,14 +189,6 @@ __device__ inline bool in_bounds(int ix, int iy, int iz, int3 dim) {
            iz >= 0 && iz < dim.z;
 }
 
-__device__ inline int voxel_flat_index(int ix, int iy, int iz, int3 dim) {
-    return iz * (dim.x * dim.y) + iy * dim.x + ix;
-}
-
-__device__ inline float gain_volume_increment(float r, float dr) {
-    return 2.0f * r * r * dr + (dr * dr * dr) / kGainCubicDiv;
-}
-
 __device__ inline Dda3 dda3_init(float3 g, float3 dir) {
     Dda3 d;
     d.ix = floor(g.x);
@@ -310,14 +302,7 @@ __device__ inline void insert_and_merge_interval(float2* intervals, int* count,
 
 __device__ inline uint8_t voxel_value_or_free(const MapContext& m, int ix, int iy, int iz) {
     if (!gpuray::in_bounds(ix, iy, iz, m.dim)) return V_FREE;
-    return m.map[gpuray::voxel_flat_index(ix, iy, iz, m.dim)];
-}
-
-__device__ inline float ray_segment_gain(float t_enter, float t_exit, float sin_phi,
-                                         const KernelParams& p) {
-    float dr = (t_exit - t_enter) * p.voxel_size_m;
-    float r  = t_enter * p.voxel_size_m;
-    return gpuray::gain_volume_increment(r, dr) * p.dtheta_rad * sin_phi * sinf(p.dphi_rad * 0.5f);
+    return m.map[voxel_flat_index(ix, iy, iz, m.dim.x, m.dim.y)];
 }
 
 __device__ inline float segment_factor_to_metres(const RayProjection& rp, float factor) {
@@ -569,7 +554,7 @@ __device__ inline float march_gain_basic(const MapContext& m, const MarchRay& ra
         }
         if (val == V_UNKNOWN) {
             float t_exit = fminf(gpuray::dda3_t_exit(d), max_t);
-            if (t_exit > d.t) ray_gain += ray_segment_gain(d.t, t_exit, ray.sin_phi, p);
+            if (t_exit > d.t) ray_gain += ray_segment_gain(d.t * p.voxel_size_m, (t_exit - d.t) * p.voxel_size_m, p.dtheta_rad, ray.sin_phi, p.dphi_rad);
         }
         gpuray::dda3_step(d);
     }
@@ -602,7 +587,7 @@ __device__ inline float march_marginal_gain_traverse(const MapContext& m, const 
                 if (current_seen_idx < seen.count && t_exit > seen.intervals_vox[current_seen_idx].x) {
                     t_exit = fminf(t_exit, seen.intervals_vox[current_seen_idx].x);
                 }
-                if (t_exit > d.t) ray_gain += ray_segment_gain(d.t, t_exit, ray.sin_phi, p);
+                if (t_exit > d.t) ray_gain += ray_segment_gain(d.t * p.voxel_size_m, (t_exit - d.t) * p.voxel_size_m, p.dtheta_rad, ray.sin_phi, p.dphi_rad);
             }
         }
         gpuray::dda3_step(d);

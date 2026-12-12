@@ -34,14 +34,6 @@ static int max_ancestor_count(const int* offsets, int begin, int end) {
     return most;
 }
 
-static void set_angular_resolution(KernelParams& params, float voxel_size, float gain_range) {
-    int bins = theta_bins_for(gain_range, voxel_size);
-
-    params.theta_bins = bins;
-    params.dtheta_rad = 2.0f * CUDART_PI_F / bins;
-    params.dphi_rad = 2.0f * CUDART_PI_F / bins;
-}
-
 static KernelParams make_kernel_params(float voxel_size, float gain_range,
                                        float fov_y, float fov_p, float pitch) {
     KernelParams params;
@@ -51,7 +43,7 @@ static KernelParams make_kernel_params(float voxel_size, float gain_range,
     params.fov_p_rad        = fov_p;
     params.camera_pitch_rad = pitch;
 
-    set_angular_resolution(params, voxel_size, gain_range);
+    angular_resolution(gain_range, voxel_size, params.theta_bins, params.dtheta_rad, params.dphi_rad);
 
     float phi_center = (CUDART_PI_F * 0.5f) + params.camera_pitch_rad;
     params.phi_start_rad = phi_center - (params.fov_p_rad * 0.5f);

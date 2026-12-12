@@ -152,8 +152,6 @@ class GainEvaluator {
     GpuMap gpuMap() const;
     GpuSensor gpuSensor() const;
 
-    void angularResolution(float& dtheta_rad, float& dphi_rad, int& theta_bins) const;
-
     struct ScanParams {
         float dtheta, dphi, phi_start;
         int theta_bins;
