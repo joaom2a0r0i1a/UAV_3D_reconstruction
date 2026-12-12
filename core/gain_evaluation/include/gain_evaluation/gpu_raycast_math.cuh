@@ -8,7 +8,7 @@
 
 #include <gain_evaluation/gpu_raycast_launch.h>
 
-#define MAX_THREADS_PER_BLOCK 512
+constexpr int kMaxThreadsPerBlock     = 512;
 constexpr int kMaxSeenIntervals       = 32;
 constexpr int kStoredIntervalsPerPair = 4;
 

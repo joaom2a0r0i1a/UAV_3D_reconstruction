@@ -7,7 +7,7 @@
 
 #include <gain_evaluation/gain_host_device.h>
 
-#define THETA_BINS_MAX 640
+constexpr int kThetaBinsMax = 640;
 
 static const int   kAnchorBins   = 180;
 static const float kAnchorRange  = 5.0f;
@@ -16,7 +16,7 @@ static const float kAnchorVoxel  = 0.2f;
 static inline int theta_bins_for(float gain_range, float voxel_size) {
     int bins = (int)floorf(kAnchorBins * (gain_range / kAnchorRange) * (kAnchorVoxel / voxel_size) + 1e-3f);
     if (bins < 1) bins = 1;
-    if (bins > THETA_BINS_MAX) bins = THETA_BINS_MAX;
+    if (bins > kThetaBinsMax) bins = kThetaBinsMax;
     return bins;
 }
 

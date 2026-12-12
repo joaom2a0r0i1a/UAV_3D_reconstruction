@@ -10,7 +10,7 @@
 #define GAIN_HOST_DEVICE
 #endif
 
-#define YAW_TIE_REL 1e-5
+constexpr double kYawTieRel = 1e-5;
 
 enum VoxelStatus : uint8_t {kFree = 0, kOccupied = 1, kUnknown = 2};
 
@@ -42,7 +42,7 @@ static inline GAIN_HOST_DEVICE int lowest_tied_yaw_start(const float* bins, int 
         window += (double)bins[(i + window_bins - 1) % theta_bins] - (double)bins[i - 1];
         best = fmax(best, window);
     }
-    double tied = best - YAW_TIE_REL * best;
+    double tied = best - kYawTieRel * best;
     window = first;
     for (int i = 0; i < theta_bins; ++i) {
         if (i > 0) window += (double)bins[(i + window_bins - 1) % theta_bins] - (double)bins[i - 1];

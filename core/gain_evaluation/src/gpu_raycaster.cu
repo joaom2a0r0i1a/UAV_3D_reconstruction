@@ -75,7 +75,7 @@ __global__ void evaluate_gain_kernel(MapContext m, const float3* __restrict__ po
                                      float* __restrict__ results_yaw,
                                      KernelParams params,
                                      const float* __restrict__ fixed_yaw = nullptr) {
-    __shared__ float s_yaw_gains[THETA_BINS_MAX];
+    __shared__ float s_yaw_gains[kThetaBinsMax];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
     if (ray_id < params.theta_bins) s_yaw_gains[ray_id] = 0.0f;
@@ -110,7 +110,7 @@ __global__ void evaluate_gain_kernel(MapContext m, const float3* __restrict__ po
 __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* __restrict__ positions,
                                                    AncestorSet ancestors, GainResults out,
                                                    KernelParams params) {
-    __shared__ float s_yaw_gains[THETA_BINS_MAX];
+    __shared__ float s_yaw_gains[kThetaBinsMax];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
     if (ray_id < params.theta_bins) s_yaw_gains[ray_id] = 0.0f;
@@ -166,7 +166,7 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
                                                    AncestorBatchDev ab, GainResults out,
                                                    KernelParams params,
                                                    const int* __restrict__ out_slot) {
-    __shared__ float s_yaw_gains[THETA_BINS_MAX];
+    __shared__ float s_yaw_gains[kThetaBinsMax];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
     if (ray_id < params.theta_bins) s_yaw_gains[ray_id] = 0.0f;
@@ -338,7 +338,7 @@ __global__ void merge_intervals_and_march(MapContext m, const float3* __restrict
 __global__ void pick_yaw_and_render_depth(MapContext m, const float3* __restrict__ positions, AncestorBatchDev ab,
                                           GainResults out, KernelParams params, const float* __restrict__ ray_gains,
                                           const int* __restrict__ out_slot) {
-    __shared__ float s_yaw_gains[THETA_BINS_MAX];
+    __shared__ float s_yaw_gains[kThetaBinsMax];
     __shared__ float s_best_yaw;
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
@@ -405,7 +405,7 @@ extern "C" void launch_absolute_gain_batch(GpuMap map, GpuCandidates cands,
     cudaEventCreate(&t1);
     int total_rays = params.theta_bins * params.rows_in_fov;
     cudaEventRecord(t0);
-    evaluate_gain_kernel<<<cands.count, min(total_rays, MAX_THREADS_PER_BLOCK)>>>(
+    evaluate_gain_kernel<<<cands.count, min(total_rays, kMaxThreadsPerBlock)>>>(
         m, d_positions, d_results_gain, d_results_yaw, params);
     cudaEventRecord(t1);
     cudaEventSynchronize(t1);
@@ -440,7 +440,7 @@ extern "C" void launch_absolute_gain_batch_fixed(GpuMap map, GpuCandidates cands
     cudaEventCreate(&t0);
     cudaEventCreate(&t1);
     cudaEventRecord(t0);
-    evaluate_gain_kernel<<<cands.count, min(total_rays, MAX_THREADS_PER_BLOCK)>>>(
+    evaluate_gain_kernel<<<cands.count, min(total_rays, kMaxThreadsPerBlock)>>>(
         m, d_positions, d_results_gain, d_results_yaw, params, d_fixed_yaw);
     cudaEventRecord(t1);
     cudaEventSynchronize(t1);
@@ -536,7 +536,7 @@ extern "C" void launch_marginal_gain(GpuMap map, GpuVec3 cand, GpuAncestors ance
     int rays = setup_multi_ancestor_marginal(map, cand, ancestors_in, params, cam,
                                              &m, &d_cand_pos, &ancestors, &res);
 
-    evaluate_marginal_gain_single_node<<<1, min(rays, MAX_THREADS_PER_BLOCK)>>>(
+    evaluate_marginal_gain_single_node<<<1, min(rays, kMaxThreadsPerBlock)>>>(
         m, d_cand_pos, ancestors, res, params);
     cudaDeviceSynchronize();
 
@@ -560,7 +560,7 @@ extern "C" void launch_marginal_gain_fixed(GpuMap map, GpuVec3 cand, GpuAncestor
     cudaMemcpy(d_fixed_yaw, &fixed_yaw, sizeof(float), cudaMemcpyHostToDevice);
     res.fixed_yaw = d_fixed_yaw;
 
-    evaluate_marginal_gain_single_node<<<1, min(rays, MAX_THREADS_PER_BLOCK)>>>(
+    evaluate_marginal_gain_single_node<<<1, min(rays, kMaxThreadsPerBlock)>>>(
         m, d_cand_pos, ancestors, res, params);
     cudaDeviceSynchronize();
 
@@ -650,7 +650,7 @@ extern "C" void launch_marginal_gain_batch_fused(GpuMap map, GpuCandidates cands
     cudaEventCreate(&t0);
     cudaEventCreate(&t1);
     cudaEventRecord(t0);
-    evaluate_marginal_gain_batch_fused<<<mem.nc, min(mem.rays, MAX_THREADS_PER_BLOCK)>>>(
+    evaluate_marginal_gain_batch_fused<<<mem.nc, min(mem.rays, kMaxThreadsPerBlock)>>>(
         m, mem.d_cand, ab, res, params, mem.d_out_slot);
     cudaEventRecord(t1);
     cudaEventSynchronize(t1);
@@ -715,7 +715,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     int sms = 1;
     cudaError_t query_err = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
     if (query_err != cudaSuccess) printf("CUDA ancestor-parallel device query error: %s\n", cudaGetErrorString(query_err));
-    int threads = min(rays, MAX_THREADS_PER_BLOCK);
+    int threads = min(rays, kMaxThreadsPerBlock);
     int max_ray_blocks = (rays + threads - 1) / threads;
 
     cudaEvent_t t0, t1;
