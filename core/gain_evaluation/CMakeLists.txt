@@ -62,6 +62,9 @@ include_directories(
 # Gain evaluation library (CPU + GPU/CUDA)
 add_library(gain_evaluation
   src/gain_evaluator.cpp
+  src/gain_voxblox_raycast.cpp
+  src/gain_cpu_reference.cpp
+  src/gain_gpu_dispatch.cpp
   src/gpu_raycaster.cu
   )
 add_dependencies(gain_evaluation ${catkin_EXPORTED_TARGETS} ${${PROJECT_NAME}_EXPORTED_TARGETS})
