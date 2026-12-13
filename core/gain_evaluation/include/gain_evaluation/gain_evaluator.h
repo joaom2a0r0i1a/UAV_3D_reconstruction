@@ -106,6 +106,7 @@ class GainEvaluator {
     std::vector<float> parentCamRows(float yaw) const;
 
     void ensureDepthPool(int n_slots);
+    void throwOnGpuError(const char* stage, size_t needed_bytes) const;
 
     std::vector<std::pair<double, double>> computeGainBatchGPU(const std::vector<double>& pos_x, const std::vector<double>& pos_y, const std::vector<double>& pos_z, const std::vector<float>* fixed_yaws = nullptr, float* kernel_ms = nullptr);
 

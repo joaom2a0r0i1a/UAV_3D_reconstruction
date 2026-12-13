@@ -137,6 +137,8 @@ void wrapper_depth_pool_ensure(float** d_pool, int* capacity, int need, int per)
 void wrapper_depth_pool_free(float* d_pool);
 void wrapper_marginal_scratch_free(GpuMarginalScratch* scratch);
 
+/// Consumes the last CUDA error. On one, writes it with the free and total GPU memory into message and returns 1; else 0.
+int wrapper_take_cuda_error(char* message, size_t message_size);
 void wrapper_cuda_malloc(uint8_t** dev_ptr, size_t size);
 void wrapper_cuda_free(void* dev_ptr);
 void wrapper_cuda_memcpy(void* dev_ptr, const void* host_ptr, size_t size);

@@ -707,7 +707,7 @@ extern "C" void launch_marginal_gain_batch_fused(GpuMap map, GpuCandidates cands
     cudaEventDestroy(t0);
     cudaEventDestroy(t1);
 
-    cudaError_t err = cudaGetLastError();
+    cudaError_t err = cudaPeekAtLastError();
     if (err != cudaSuccess) printf("CUDA fused batch error: %s\n", cudaGetErrorString(err));
 
     teardown_batch(mem, out);
@@ -892,7 +892,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     cudaEventDestroy(t0);
     cudaEventDestroy(t1);
 
-    cudaError_t err = cudaGetLastError();
+    cudaError_t err = cudaPeekAtLastError();
     if (err != cudaSuccess) printf("CUDA ancestor-parallel batch error: %s\n", cudaGetErrorString(err));
 
     teardown_split_batch(mem, layout, scratch, out);
@@ -939,6 +939,16 @@ extern "C" void wrapper_marginal_scratch_free(GpuMarginalScratch* scratch) {
     cudaFreeHost(scratch->host_batch.ptr);
     scratch->host_batch.ptr = nullptr;
     scratch->host_batch.bytes = 0;
+}
+
+extern "C" int wrapper_take_cuda_error(char* message, size_t message_size) {
+    cudaError_t err = cudaGetLastError();
+    if (err == cudaSuccess) return 0;
+    size_t free_bytes = 0, total_bytes = 0;
+    cudaMemGetInfo(&free_bytes, &total_bytes);
+    snprintf(message, message_size, "%s (GPU memory free %zu MB of %zu MB)", cudaGetErrorString(err), free_bytes >> 20,
+             total_bytes >> 20);
+    return 1;
 }
 
 extern "C" void wrapper_cuda_malloc(uint8_t** dev_ptr, size_t size) {

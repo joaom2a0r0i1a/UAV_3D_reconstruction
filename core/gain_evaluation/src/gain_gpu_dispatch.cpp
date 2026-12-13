@@ -2,11 +2,27 @@
 
 #include <algorithm>
 #include <map>
+#include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "gain_evaluation/gain_evaluator.h"
 #include "gain_evaluation/gpu_raycast_launch.h"
+
+void GainEvaluator::throwOnGpuError(const char* stage, size_t needed_bytes) const {
+    char cuda_message[256];
+    if (!wrapper_take_cuda_error(cuda_message, sizeof(cuda_message))) {
+        return;
+    }
+    std::string what = std::string("[GPU] ") + stage + " failed at voxel " + std::to_string(voxel_size_) + " m";
+    if (needed_bytes > 0) {
+        what += ", needs " + std::to_string(needed_bytes >> 20) + " MB";
+    }
+    what += ": " + std::string(cuda_message);
+    ROS_FATAL("%s", what.c_str());
+    throw std::runtime_error(what);
+}
 
 GpuMap GainEvaluator::gpuMap() const {
     return GpuMap{d_map_,
@@ -34,6 +50,7 @@ void GainEvaluator::cacheMapOnGPU(const std::vector<uint8_t>& flat_map, const Ei
     }
 
     wrapper_cuda_memcpy(d_map_, flat_map.data(), new_size);
+    throwOnGpuError("map upload", new_size);
 
     cached_origin_ = origin;
     cached_dim_ = dim;
@@ -51,6 +68,7 @@ std::vector<float> GainEvaluator::parentCamRows(float yaw) const {
 void GainEvaluator::ensureDepthPool(int n_slots) {
     pool_per_ = depthImagePixels();
     wrapper_depth_pool_ensure(&d_depth_pool_, &pool_capacity_, n_slots, pool_per_);
+    throwOnGpuError("depth pool", (size_t)n_slots * pool_per_ * sizeof(float));
 }
 
 std::vector<std::pair<double, double>> GainEvaluator::computeGainBatchGPU(const std::vector<double>& pos_x, const std::vector<double>& pos_y, const std::vector<double>& pos_z, const std::vector<float>* fixed_yaws, float* kernel_ms) {
@@ -84,6 +102,7 @@ std::vector<std::pair<double, double>> GainEvaluator::computeGainBatchGPU(const 
     } else {
         launch_absolute_gain_batch(gpuMap(), cands, out, gpuSensor(), kernel_ms);
     }
+    throwOnGpuError("absolute gain batch", 0);
 
     std::vector<std::pair<double, double>> results;
     results.reserve(num_candidates);
@@ -147,6 +166,7 @@ void GainEvaluator::computeMarginalGains(const std::vector<rrt_star::Node*>& nod
             } else {
                 launch_marginal_gain_fixed(gpuMap(), cand, ancestors, out, gpuSensor(), (float)nd->point[3]);
             }
+            throwOnGpuError("single-node marginal gain", 0);
 
             nd->gain = g;
             if (optimize_yaw) {
@@ -268,6 +288,7 @@ void GainEvaluator::computeMarginalGainsBatched(const std::vector<rrt_star::Node
         } else {
             launch_marginal_gain_batch_fused(gpuMap(), cands, anc, out, gpuSensor(), &ms, fy, d_depth_pool_, out_slot.data());
         }
+        throwOnGpuError(marginal_split ? "ancestor-parallel marginal batch" : "fused marginal batch", 0);
         kernel_ms += ms;
 
         for (size_t li = 0; li < n; ++li) {
