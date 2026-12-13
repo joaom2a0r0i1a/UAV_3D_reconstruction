@@ -328,12 +328,12 @@ static void run_cpucheck(int N) {
     printf("  fixed:     cpuFlat=%.3e   legFixed=%.3e\n",   m_cpu_f, m_leg_f);
 }
 
-static void run_refcheck() {
+static void run_refcheck(float vs) {
     ros::NodeHandle nh("~");
     GainEvaluator ev(nh);
 
-    const int   dim = 60;
-    const float vs  = 0.2f;
+    const float box_m = 12.0f;
+    const int   dim = (int)lroundf(box_m / vs);
     voxblox::Layer<voxblox::TsdfVoxel> layer(vs, 16u);
     ev.setTsdfLayer(&layer);
     Eigen::Vector3d origin(-6.0, -6.0, -1.0);
@@ -396,8 +396,8 @@ static void run_refcheck() {
     double d_fused = ev.checkMarginalBatchedAgainstReference(nodes, optimize_yaw, fused_marginal_split, flips).first;
     double d_split = ev.checkMarginalBatchedAgainstReference(nodes, optimize_yaw, marginal_split, flips).first;
     double d_fixed = ev.checkMarginalBatchedAgainstReference(nodes, fixed_optimize_yaw, fused_marginal_split, flips).first;
-    printf("refcheck: %zu tree nodes | batched-vs-reference max|dGain|:  fused=%.3e  split=%.3e  fixed=%.3e\n",
-           nodes.size(), d_fused, d_split, d_fixed);
+    printf("refcheck: voxel=%.3f %zu tree nodes | batched-vs-reference max|dGain|:  fused=%.3e  split=%.3e  fixed=%.3e\n",
+           vs, nodes.size(), d_fused, d_split, d_fixed);
     printf("          (expect ~1e-5 atomic-order floor; large => reference/fold bug)\n");
 }
 
@@ -919,7 +919,7 @@ int main(int argc, char** argv) {
     }
 
     if (argc >= 2 && strcmp(argv[1], "--refcheck") == 0) {
-        run_refcheck();
+        run_refcheck(argc >= 3 ? (float)atof(argv[2]) : 0.2f);
         return 0;
     }
 
@@ -944,7 +944,7 @@ int main(int argc, char** argv) {
     }
 
     if (argc >= 2 && strncmp(argv[1], "--", 2) == 0) {
-        fprintf(stderr, "usage: gpu_tester [nc [max_depth [grid]]] | --verify [N] | --cpucheck [N] | --refcheck | --batchcheck | --baselines <tree> <voxel> [...]\n");
+        fprintf(stderr, "usage: gpu_tester [nc [max_depth [grid]]] | --verify [N] | --cpucheck [N] | --refcheck [voxel] | --batchcheck | --baselines <tree> <voxel> [...]\n");
         return 2;
     }
 
