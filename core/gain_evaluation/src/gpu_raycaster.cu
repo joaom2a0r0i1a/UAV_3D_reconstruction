@@ -94,7 +94,7 @@ __global__ void evaluate_gain_kernel(MapContext m, const float3* __restrict__ po
     __shared__ float s_yaw_gains[kThetaBinsMax];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
-    if (ray_id < params.theta_bins) s_yaw_gains[ray_id] = 0.0f;
+    for (int bin = ray_id; bin < params.theta_bins; bin += blockDim.x) s_yaw_gains[bin] = 0.0f;
     __syncthreads();
 
     int rows_in_fov = params.rows_in_fov;
@@ -129,7 +129,7 @@ __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* _
     __shared__ float s_yaw_gains[kThetaBinsMax];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
-    if (ray_id < params.theta_bins) s_yaw_gains[ray_id] = 0.0f;
+    for (int bin = ray_id; bin < params.theta_bins; bin += blockDim.x) s_yaw_gains[bin] = 0.0f;
     __syncthreads();
 
     int rows_in_fov    = params.rows_in_fov;
@@ -185,7 +185,7 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
     __shared__ float s_yaw_gains[kThetaBinsMax];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
-    if (ray_id < params.theta_bins) s_yaw_gains[ray_id] = 0.0f;
+    for (int bin = ray_id; bin < params.theta_bins; bin += blockDim.x) s_yaw_gains[bin] = 0.0f;
     __syncthreads();
 
     AncestorSet ancestors = ancestors_for(ab, candidate);
@@ -372,7 +372,7 @@ __global__ void pick_split_yaw(GainResults out, KernelParams params, const float
     __shared__ float s_yaw_gains[kThetaBinsMax];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
-    if (ray_id < params.theta_bins) s_yaw_gains[ray_id] = 0.0f;
+    for (int bin = ray_id; bin < params.theta_bins; bin += blockDim.x) s_yaw_gains[bin] = 0.0f;
     __syncthreads();
 
     int rays = rays_per_candidate(params);
