@@ -402,8 +402,10 @@ static void run_refcheck(float vs) {
     for (rrt_star::Node* nd : nodes) {
         sum_gain += nd->gain;
     }
-    printf("refcheck: voxel=%.3f %zu tree nodes sum_gain=%.4f | batched-vs-reference max|dGain|:  fused=%.3e  split=%.3e  fixed=%.3e\n",
-           vs, nodes.size(), sum_gain, d_fused, d_split, d_fixed);
+    float gain_range = 5.0f;
+    nh.param("camera_intrinsics/max_distance", gain_range, gain_range);
+    printf("refcheck: voxel=%.3f theta_bins=%d %zu tree nodes sum_gain=%.4f | batched-vs-reference max|dGain|:  fused=%.3e  split=%.3e  fixed=%.3e\n",
+           vs, theta_bins_for(gain_range, vs), nodes.size(), sum_gain, d_fused, d_split, d_fixed);
     printf("          (expect ~1e-5 atomic-order floor; large => reference/fold bug)\n");
 }
 

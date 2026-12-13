@@ -91,7 +91,7 @@ __global__ void evaluate_gain_kernel(MapContext m, const float3* __restrict__ po
                                      float* __restrict__ results_yaw,
                                      KernelParams params,
                                      const float* __restrict__ fixed_yaw = nullptr) {
-    __shared__ float s_yaw_gains[kThetaBinsMax];
+    extern __shared__ float s_yaw_gains[];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
     for (int bin = ray_id; bin < params.theta_bins; bin += blockDim.x) s_yaw_gains[bin] = 0.0f;
@@ -126,7 +126,7 @@ __global__ void evaluate_gain_kernel(MapContext m, const float3* __restrict__ po
 __global__ void evaluate_marginal_gain_single_node(MapContext m, const float3* __restrict__ positions,
                                                    AncestorSet ancestors, GainResults out,
                                                    KernelParams params) {
-    __shared__ float s_yaw_gains[kThetaBinsMax];
+    extern __shared__ float s_yaw_gains[];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
     for (int bin = ray_id; bin < params.theta_bins; bin += blockDim.x) s_yaw_gains[bin] = 0.0f;
@@ -182,7 +182,7 @@ __global__ void evaluate_marginal_gain_batch_fused(MapContext m, const float3* _
                                                    AncestorBatchDev ab, GainResults out,
                                                    KernelParams params,
                                                    const int* __restrict__ out_slot) {
-    __shared__ float s_yaw_gains[kThetaBinsMax];
+    extern __shared__ float s_yaw_gains[];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
     for (int bin = ray_id; bin < params.theta_bins; bin += blockDim.x) s_yaw_gains[bin] = 0.0f;
@@ -371,7 +371,7 @@ merge_intervals_and_march(MapContext m, const float3* __restrict__ positions, An
 }
 
 __global__ void pick_split_yaw(GainResults out, KernelParams params, const float* __restrict__ ray_gains) {
-    __shared__ float s_yaw_gains[kThetaBinsMax];
+    extern __shared__ float s_yaw_gains[];
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
     for (int bin = ray_id; bin < params.theta_bins; bin += blockDim.x) s_yaw_gains[bin] = 0.0f;
@@ -407,6 +407,13 @@ __global__ void render_split_depth(MapContext m, const float3* __restrict__ posi
 static KernelParams params_of(const GpuSensor& cfg) {
     return make_kernel_params(cfg.voxel_size, cfg.gain_range, cfg.fov_y, cfg.fov_p, cfg.pitch);
 }
+static size_t yaw_bin_bytes(const void* kernel, const KernelParams& params) {
+    size_t bytes = (size_t)params.theta_bins * sizeof(float);
+    cudaError_t err = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)bytes);
+    if (err != cudaSuccess) printf("CUDA yaw bin shared memory error: %s\n", cudaGetErrorString(err));
+    return bytes;
+}
+
 static MapContext context_of(const GpuMap& map) {
     return MapContext{map.d_map, make_int3(map.dx, map.dy, map.dz),
                       make_float3(map.ox, map.oy, map.oz)};
@@ -442,7 +449,8 @@ extern "C" void launch_absolute_gain_batch(GpuMap map, GpuCandidates cands,
     cudaEventCreate(&t1);
     int total_rays = params.theta_bins * params.rows_in_fov;
     cudaEventRecord(t0);
-    evaluate_gain_kernel<<<cands.count, min(total_rays, kMaxThreadsPerBlock)>>>(
+    size_t yaw_bytes = yaw_bin_bytes((const void*)evaluate_gain_kernel, params);
+    evaluate_gain_kernel<<<cands.count, min(total_rays, kMaxThreadsPerBlock), yaw_bytes>>>(
         m, d_positions, d_results_gain, d_results_yaw, params);
     cudaEventRecord(t1);
     cudaEventSynchronize(t1);
@@ -477,7 +485,8 @@ extern "C" void launch_absolute_gain_batch_fixed(GpuMap map, GpuCandidates cands
     cudaEventCreate(&t0);
     cudaEventCreate(&t1);
     cudaEventRecord(t0);
-    evaluate_gain_kernel<<<cands.count, min(total_rays, kMaxThreadsPerBlock)>>>(
+    size_t yaw_bytes = yaw_bin_bytes((const void*)evaluate_gain_kernel, params);
+    evaluate_gain_kernel<<<cands.count, min(total_rays, kMaxThreadsPerBlock), yaw_bytes>>>(
         m, d_positions, d_results_gain, d_results_yaw, params, d_fixed_yaw);
     cudaEventRecord(t1);
     cudaEventSynchronize(t1);
@@ -573,7 +582,8 @@ extern "C" void launch_marginal_gain(GpuMap map, GpuVec3 cand, GpuAncestors ance
     int rays = setup_multi_ancestor_marginal(map, cand, ancestors_in, params, cam,
                                              &m, &d_cand_pos, &ancestors, &res);
 
-    evaluate_marginal_gain_single_node<<<1, min(rays, kMaxThreadsPerBlock)>>>(
+    size_t yaw_bytes = yaw_bin_bytes((const void*)evaluate_marginal_gain_single_node, params);
+    evaluate_marginal_gain_single_node<<<1, min(rays, kMaxThreadsPerBlock), yaw_bytes>>>(
         m, d_cand_pos, ancestors, res, params);
     cudaDeviceSynchronize();
 
@@ -597,7 +607,8 @@ extern "C" void launch_marginal_gain_fixed(GpuMap map, GpuVec3 cand, GpuAncestor
     cudaMemcpy(d_fixed_yaw, &fixed_yaw, sizeof(float), cudaMemcpyHostToDevice);
     res.fixed_yaw = d_fixed_yaw;
 
-    evaluate_marginal_gain_single_node<<<1, min(rays, kMaxThreadsPerBlock)>>>(
+    size_t yaw_bytes = yaw_bin_bytes((const void*)evaluate_marginal_gain_single_node, params);
+    evaluate_marginal_gain_single_node<<<1, min(rays, kMaxThreadsPerBlock), yaw_bytes>>>(
         m, d_cand_pos, ancestors, res, params);
     cudaDeviceSynchronize();
 
@@ -686,8 +697,9 @@ extern "C" void launch_marginal_gain_batch_fused(GpuMap map, GpuCandidates cands
     cudaEvent_t t0, t1;
     cudaEventCreate(&t0);
     cudaEventCreate(&t1);
+    size_t yaw_bytes = yaw_bin_bytes((const void*)evaluate_marginal_gain_batch_fused, params);
     cudaEventRecord(t0);
-    evaluate_marginal_gain_batch_fused<<<mem.nc, min(mem.rays, kMaxThreadsPerBlock)>>>(
+    evaluate_marginal_gain_batch_fused<<<mem.nc, min(mem.rays, kMaxThreadsPerBlock), yaw_bytes>>>(
         m, mem.d_cand, ab, res, params, mem.d_out_slot);
     cudaEventRecord(t1);
     cudaEventSynchronize(t1);
@@ -870,7 +882,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
                                                                          d_ray_gains, d_ray_dirs);
         }
     }
-    pick_split_yaw<<<nc, threads>>>(res, params, d_ray_gains);
+    pick_split_yaw<<<nc, threads, yaw_bin_bytes((const void*)pick_split_yaw, params)>>>(res, params, d_ray_gains);
     int buffer_rays = cam.p_width * cam.p_height;
     dim3 render_grid(nc, (buffer_rays + kRenderThreadsPerBlock - 1) / kRenderThreadsPerBlock);
     render_split_depth<<<render_grid, kRenderThreadsPerBlock>>>(m, mem.d_cand, ab, res, params, mem.d_out_slot);
