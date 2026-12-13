@@ -167,7 +167,7 @@ std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eige
     origin_out = Eigen::Vector3d(ox, oy, oz);
     dim_out = Eigen::Vector3i(dx, dy, dz);
 
-    std::vector<uint8_t> grid(dx * dy * dz, kUnknown);
+    std::vector<uint8_t> grid((size_t)dx * dy * dz, kUnknown);
 
     voxblox::BlockIndexList blocks;
     tsdf_layer_->getAllAllocatedBlocks(&blocks);
@@ -198,7 +198,7 @@ std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eige
             int gz = std::floor((p.z() - oz) * voxel_size_inv_);
 
             if (gx >= 0 && gx < dx && gy >= 0 && gy < dy && gz >= 0 && gz < dz) {
-                int flat_idx = voxel_flat_index(gx, gy, gz, dx, dy);
+                size_t flat_idx = voxel_flat_index(gx, gy, gz, dx, dy);
 
                 if (voxel.distance <= voxel_size_) {
                     grid[flat_idx] = kOccupied;
@@ -215,17 +215,17 @@ std::vector<uint8_t> GainEvaluator::flattenMap(Eigen::Vector3d& origin_out, Eige
 sensor_msgs::PointCloud2 GainEvaluator::visualizeGpuMap(const std::vector<uint8_t>& map, const Eigen::Vector3d& origin, const Eigen::Vector3i& dim) {
     pcl::PointCloud<pcl::PointXYZRGB> cloud;
 
-    int total_voxels = dim.x() * dim.y() * dim.z();
+    size_t total_voxels = (size_t)dim.x() * dim.y() * dim.z();
 
     if (map.size() != total_voxels) {
-        ROS_ERROR_THROTTLE(1.0, "GPU Map Size Mismatch! Expected %d, Got %lu", total_voxels, map.size());
+        ROS_ERROR_THROTTLE(1.0, "GPU Map Size Mismatch! Expected %zu, Got %zu", total_voxels, map.size());
         return sensor_msgs::PointCloud2();
     }
 
     for (int z = 0; z < dim.z(); ++z) {
         for (int y = 0; y < dim.y(); ++y) {
             for (int x = 0; x < dim.x(); ++x) {
-                int idx = voxel_flat_index(x, y, z, dim.x(), dim.y());
+                size_t idx = voxel_flat_index(x, y, z, dim.x(), dim.y());
                 uint8_t val = map[idx];
 
                 if (val != kOccupied) {

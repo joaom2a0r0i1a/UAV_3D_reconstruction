@@ -338,7 +338,7 @@ static void run_refcheck(float vs) {
     auto cell_of = [&](int voxel) { return (uint32_t)((voxel + 0.5f) * vs / cell_m); };
     voxblox::Layer<voxblox::TsdfVoxel> layer(vs, 16u);
     ev.setTsdfLayer(&layer);
-    Eigen::Vector3d origin(-6.0, -6.0, -1.0);
+    Eigen::Vector3d origin(-6.0, -6.0, -8.0);
     Eigen::Vector3i dims(dim, dim, dim);
     std::vector<uint8_t> flat((size_t)dim * dim * dim, kUnknown);
     for (int z = 0; z < dim; ++z) {

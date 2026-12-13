@@ -129,7 +129,7 @@ std::pair<double, double> GainEvaluator::computeGainCPU_FlatMap(const std::vecto
                 if (ix >= 0 && ix < cached_dim_.x() &&
                     iy >= 0 && iy < cached_dim_.y() &&
                     iz >= 0 && iz < cached_dim_.z()) {
-                    int idx = voxel_flat_index(ix, iy, iz, cached_dim_.x(), cached_dim_.y());
+                    size_t idx = voxel_flat_index(ix, iy, iz, cached_dim_.x(), cached_dim_.y());
                     uint8_t val = flat_map[idx];
 
                     if (val == kOccupied) {
@@ -229,7 +229,7 @@ std::pair<double, double> GainEvaluator::computeMarginalGainCPU_AllAncestors(con
             float max_t = r_max_ / voxel_size_;
             while (t < max_t) {
                 if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y && iz >= 0 && iz < dim_z) {
-                    int flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
+                    size_t flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
                     uint8_t global_val = flat_map[flat_idx];
                     if (global_val == kOccupied) {
                         break;
@@ -317,7 +317,7 @@ void GainEvaluator::computeMarginalGainsCPU_DFS(const std::vector<rrt_star::Node
     struct Frame {
         rrt_star::Node* node;
         size_t next_child;
-        std::vector<int> seen;
+        std::vector<size_t> seen;
     };
     std::vector<Frame> stack;
 
@@ -330,7 +330,7 @@ void GainEvaluator::computeMarginalGainsCPU_DFS(const std::vector<rrt_star::Node
                 if (top.next_child < kids.size()) {
                     entering = kids[top.next_child++];
                 } else {
-                    for (int idx : top.seen) {
+                    for (size_t idx : top.seen) {
                         --count[idx];
                     }
                     stack.pop_back();
@@ -339,7 +339,7 @@ void GainEvaluator::computeMarginalGainsCPU_DFS(const std::vector<rrt_star::Node
             }
 
             std::vector<float> yaw_gains(theta_bins, 0.0f);
-            std::vector<std::vector<int>> seen_per_bin(theta_bins);
+            std::vector<std::vector<size_t>> seen_per_bin(theta_bins);
 
             for (int t_idx = 0; t_idx < theta_bins; ++t_idx) {
                 float theta = -M_PI + (t_idx * dtheta_rad);
@@ -373,7 +373,7 @@ void GainEvaluator::computeMarginalGainsCPU_DFS(const std::vector<rrt_star::Node
                     float max_t = r_max_ / voxel_size_;
                     while (t < max_t) {
                         if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y && iz >= 0 && iz < dim_z) {
-                            int flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
+                            size_t flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
                             uint8_t global_val = flat_map[flat_idx];
                             if (global_val == kOccupied) {
                                 break;
@@ -419,14 +419,14 @@ void GainEvaluator::computeMarginalGainsCPU_DFS(const std::vector<rrt_star::Node
                 entering->point[3] = win.second;
             }
 
-            std::vector<int> seen;
+            std::vector<size_t> seen;
             for (int k = 0; k < sectors; ++k) {
-                const std::vector<int>& bin = seen_per_bin[(best_idx + k) % theta_bins];
+                const std::vector<size_t>& bin = seen_per_bin[(best_idx + k) % theta_bins];
                 seen.insert(seen.end(), bin.begin(), bin.end());
             }
             std::sort(seen.begin(), seen.end());
             seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
-            for (int idx : seen) {
+            for (size_t idx : seen) {
                 ++count[idx];
             }
             stack.push_back({entering, 0, std::move(seen)});
@@ -537,7 +537,7 @@ std::vector<float> GainEvaluator::computeDepthBufferCPU(const Eigen::Vector4d& p
 
             while (t < max_t_vox) {
                 if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y && iz >= 0 && iz < dim_z) {
-                    int flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
+                    size_t flat_idx = voxel_flat_index(ix, iy, iz, dim_x, dim_y);
 
                     uint8_t val = flat_map[flat_idx];
 
