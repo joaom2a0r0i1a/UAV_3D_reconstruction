@@ -448,8 +448,8 @@ extern "C" void launch_absolute_gain_batch(GpuMap map, GpuCandidates cands,
     cudaEventCreate(&t0);
     cudaEventCreate(&t1);
     int total_rays = params.theta_bins * params.rows_in_fov;
-    cudaEventRecord(t0);
     size_t yaw_bytes = yaw_bin_bytes((const void*)evaluate_gain_kernel, params);
+    cudaEventRecord(t0);
     evaluate_gain_kernel<<<cands.count, min(total_rays, kMaxThreadsPerBlock), yaw_bytes>>>(
         m, d_positions, d_results_gain, d_results_yaw, params);
     cudaEventRecord(t1);
@@ -484,8 +484,8 @@ extern "C" void launch_absolute_gain_batch_fixed(GpuMap map, GpuCandidates cands
     cudaEvent_t t0, t1;
     cudaEventCreate(&t0);
     cudaEventCreate(&t1);
-    cudaEventRecord(t0);
     size_t yaw_bytes = yaw_bin_bytes((const void*)evaluate_gain_kernel, params);
+    cudaEventRecord(t0);
     evaluate_gain_kernel<<<cands.count, min(total_rays, kMaxThreadsPerBlock), yaw_bytes>>>(
         m, d_positions, d_results_gain, d_results_yaw, params, d_fixed_yaw);
     cudaEventRecord(t1);
@@ -861,6 +861,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     cudaError_t attr_err = cudaFuncSetAttribute(collect_ancestor_intervals, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                                 (int)collect_shared_bytes);
     if (attr_err != cudaSuccess) printf("CUDA ancestor-parallel attribute error: %s\n", cudaGetErrorString(attr_err));
+    size_t yaw_bytes = yaw_bin_bytes((const void*)pick_split_yaw, params);
 
     cudaEvent_t t0, t1;
     cudaEventCreate(&t0);
@@ -882,7 +883,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
                                                                          d_ray_gains, d_ray_dirs);
         }
     }
-    pick_split_yaw<<<nc, threads, yaw_bin_bytes((const void*)pick_split_yaw, params)>>>(res, params, d_ray_gains);
+    pick_split_yaw<<<nc, threads, yaw_bytes>>>(res, params, d_ray_gains);
     int buffer_rays = cam.p_width * cam.p_height;
     dim3 render_grid(nc, (buffer_rays + kRenderThreadsPerBlock - 1) / kRenderThreadsPerBlock);
     render_split_depth<<<render_grid, kRenderThreadsPerBlock>>>(m, mem.d_cand, ab, res, params, mem.d_out_slot);
