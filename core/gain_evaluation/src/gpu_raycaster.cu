@@ -23,7 +23,7 @@ static void* scratch_at_least(GpuScratchBuffer* buffer, size_t bytes) {
     buffer->bytes = 0;
     cudaError_t err = cudaMalloc(&buffer->ptr, bytes);
     if (err != cudaSuccess) {
-        printf("CUDA ancestor-parallel scratch error: %s\n", cudaGetErrorString(err));
+        printf("CUDA ancestor-parallel scratch error: %s, needs %zu bytes\n", cudaGetErrorString(err), bytes);
         return nullptr;
     }
     buffer->bytes = bytes;
@@ -37,7 +37,7 @@ static void* pinned_at_least(GpuScratchBuffer* buffer, size_t bytes) {
     buffer->bytes = 0;
     cudaError_t err = cudaMallocHost(&buffer->ptr, bytes);
     if (err != cudaSuccess) {
-        printf("CUDA ancestor-parallel staging error: %s\n", cudaGetErrorString(err));
+        printf("CUDA ancestor-parallel staging error: %s, needs %zu bytes\n", cudaGetErrorString(err), bytes);
         return nullptr;
     }
     buffer->bytes = bytes;
