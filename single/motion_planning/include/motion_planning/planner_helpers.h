@@ -70,6 +70,9 @@ void benchmarkTiming(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nod
                      const std::vector<uint8_t>& flat_map, BenchAccum& acc,
                      bool optimize_yaw, bool marginal_split, int replan_count, const char* phase);
 
+void benchmarkFusedVsSplit(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nodes,
+                           bool optimize_yaw, bool marginal_split, int replan_count, const char* phase);
+
 // Run the named suites
 void runBenchSuite(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nodes,
                    const std::vector<uint8_t>& flat_map, BenchAccum& acc, const std::string& suite,

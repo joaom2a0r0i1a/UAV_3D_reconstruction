@@ -456,6 +456,73 @@ void benchmarkTiming(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nod
     }
 }
 
+void benchmarkFusedVsSplit(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nodes,
+                           bool optimize_yaw, bool marginal_split, int replan_count, const char* phase) {
+    if (nodes.empty()) {
+        return;
+    }
+    const size_t n = nodes.size();
+    std::vector<double> saved_gain(n), saved_yaw(n);
+    for (size_t i = 0; i < n; ++i) {
+        saved_gain[i] = nodes[i]->gain;
+        saved_yaw[i] = nodes[i]->point[3];
+    }
+
+    struct MethodRun {
+        std::vector<double> gain, yaw;
+        double wall_ms = 0.0;
+        float kernel_ms = 0.0f;
+    };
+    auto run = [&](bool split) {
+        MethodRun r;
+        for (size_t i = 0; i < n; ++i) {
+            nodes[i]->gain = saved_gain[i];
+            nodes[i]->point[3] = saved_yaw[i];
+        }
+        auto t0 = std::chrono::high_resolution_clock::now();
+        seg.computeMarginalGainsBatched(nodes, optimize_yaw, split, r.kernel_ms);
+        r.wall_ms = std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - t0).count();
+        r.gain.resize(n);
+        r.yaw.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            r.gain[i] = nodes[i]->gain;
+            r.yaw[i] = nodes[i]->point[3];
+        }
+        return r;
+    };
+
+    const bool fused_first = replan_count % 2 == 0;
+    MethodRun first = run(!fused_first);
+    MethodRun second = run(fused_first);
+    const MethodRun& fused = fused_first ? first : second;
+    const MethodRun& split = fused_first ? second : first;
+
+    double max_dgain = 0.0, max_dgain_same_yaw = 0.0;
+    long yaw_flips = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const double dgain = std::abs(fused.gain[i] - split.gain[i]);
+        max_dgain = std::max(max_dgain, dgain);
+        if (std::fabs(std::remainder(fused.yaw[i] - split.yaw[i], 2.0 * M_PI)) > 1e-4) {
+            ++yaw_flips;
+        } else {
+            max_dgain_same_yaw = std::max(max_dgain_same_yaw, dgain);
+        }
+    }
+    ROS_INFO("[bench_fused_split] replan=%d phase=%s nodes=%zu fused_ms=%.3f split_ms=%.3f fused_kernel_ms=%.3f "
+             "split_kernel_ms=%.3f max|dGain|=%.3e max|dGain|_same_yaw=%.3e yaw_flips=%ld first=%s",
+             replan_count, phase, n, fused.wall_ms, split.wall_ms, fused.kernel_ms, split.kernel_ms,
+             max_dgain, max_dgain_same_yaw, yaw_flips, fused_first ? "fused" : "split");
+
+    const bool depth_pool_from_production_method = (fused_first == marginal_split);
+    if (!depth_pool_from_production_method) {
+        run(marginal_split);
+    }
+    for (size_t i = 0; i < n; ++i) {
+        nodes[i]->gain = saved_gain[i];
+        nodes[i]->point[3] = saved_yaw[i];
+    }
+}
+
 // Run the named suites
 void runBenchSuite(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nodes,
                    const std::vector<uint8_t>& flat_map, BenchAccum& acc, const std::string& suite,
@@ -471,6 +538,9 @@ void runBenchSuite(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nodes
     }
     if (suite.find("timing") != std::string::npos) {
         benchmarkTiming(seg, nodes, flat_map, acc, optimize_yaw, marginal_split, replan_count, phase);
+    }
+    if (suite.find("fused_vs_split") != std::string::npos) {
+        benchmarkFusedVsSplit(seg, nodes, optimize_yaw, marginal_split, replan_count, phase);
     }
 }
 
