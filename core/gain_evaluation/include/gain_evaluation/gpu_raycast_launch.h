@@ -107,7 +107,7 @@ typedef struct {
 } GpuScratchBuffer;
 
 typedef struct {
-    GpuScratchBuffer intervals, counts, merged, merged_counts, ray_gains;
+    GpuScratchBuffer intervals, counts, merged, merged_counts, ray_gains, batch, host_batch, ray_dirs;
 } GpuMarginalScratch;
 
 #ifdef __cplusplus

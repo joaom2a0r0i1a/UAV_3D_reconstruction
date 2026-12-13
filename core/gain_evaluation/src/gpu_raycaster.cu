@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <gain_evaluation/gpu_raycast_math.cuh>
 #include <gain_evaluation/gpu_raycast_launch.h>
@@ -13,6 +14,7 @@ constexpr int kStoredIntervalsOverflow = 255;
 static const size_t kStoredIntervalBudgetBytes = (size_t)512 << 20;
 static const size_t kMergeStateBudgetBytes     = (size_t)256 << 20;
 static const int    kRayBlocksPerSm            = 4;
+static const int    kRenderThreadsPerBlock     = 128;
 
 static void* scratch_at_least(GpuScratchBuffer* buffer, size_t bytes) {
     if (bytes <= buffer->bytes) return buffer->ptr;
@@ -22,6 +24,20 @@ static void* scratch_at_least(GpuScratchBuffer* buffer, size_t bytes) {
     cudaError_t err = cudaMalloc(&buffer->ptr, bytes);
     if (err != cudaSuccess) {
         printf("CUDA ancestor-parallel scratch error: %s\n", cudaGetErrorString(err));
+        return nullptr;
+    }
+    buffer->bytes = bytes;
+    return buffer->ptr;
+}
+
+static void* pinned_at_least(GpuScratchBuffer* buffer, size_t bytes) {
+    if (bytes <= buffer->bytes) return buffer->ptr;
+    cudaFreeHost(buffer->ptr);
+    buffer->ptr = nullptr;
+    buffer->bytes = 0;
+    cudaError_t err = cudaMallocHost(&buffer->ptr, bytes);
+    if (err != cudaSuccess) {
+        printf("CUDA ancestor-parallel staging error: %s\n", cudaGetErrorString(err));
         return nullptr;
     }
     buffer->bytes = bytes;
@@ -253,20 +269,35 @@ __device__ inline float3 fov_ray_dir(const KernelParams& params, int idx) {
     return gpuray::spherical_ray_dir(theta, fov_phi(params, idx));
 }
 
-__global__ void collect_ancestor_intervals(const float3* __restrict__ positions, AncestorBatchDev ab,
-                                           AncestorChunk chunk, KernelParams params, StoredIntervals stored) {
+__global__ void fill_ray_dirs(KernelParams params, float4* __restrict__ ray_dirs) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= rays_per_candidate(params)) return;
+    float3 dir = fov_ray_dir(params, idx);
+    ray_dirs[idx] = make_float4(dir.x, dir.y, dir.z, sinf(fov_phi(params, idx)));
+}
+
+__global__ void __launch_bounds__(kMaxThreadsPerBlock, 2)
+collect_ancestor_intervals(const float3* __restrict__ positions, AncestorBatchDev ab,
+                           AncestorChunk chunk, KernelParams params, StoredIntervals stored,
+                           const float4* __restrict__ ray_dirs) {
     int local = blockIdx.y;
     int candidate = chunk.cand_base + local;
     AncestorSet ancestors = ancestors_for(ab, candidate);
     int a = chunk.anc_base + blockIdx.x;
     if (a >= ancestors.num) return;
     ParentFrame parent = ancestor_frame(ancestors, a);
+    extern __shared__ float s_parent_depth[];
+    int pixels = parent.cam.p_width * parent.cam.p_height;
+    for (int i = threadIdx.x; i < pixels; i += blockDim.x) s_parent_depth[i] = parent.depth[i];
+    __syncthreads();
+    parent.depth = s_parent_depth;
     int rays = rays_per_candidate(params);
     size_t pair = chunk_pair(chunk, local, a);
     float3 cam_pos = positions[candidate];
 
     for (int idx = threadIdx.x; idx < rays; idx += blockDim.x) {
-        Ray ray = {cam_pos, fov_ray_dir(params, idx)};
+        float4 rd = ray_dirs[idx];
+        Ray ray = {cam_pos, make_float3(rd.x, rd.y, rd.z)};
         RayProjection rp = project_ray_into_parent(parent, ray, params.gain_range_m);
         IntervalSink sink = {stored.intervals + stored_interval_slot(pair, rays, idx), (size_t)rays, 0, nullptr, nullptr};
         if (rp.valid) walk_seen_intervals(parent, rp, params, sink);
@@ -275,9 +306,10 @@ __global__ void collect_ancestor_intervals(const float3* __restrict__ positions,
     }
 }
 
-__global__ void merge_intervals_and_march(MapContext m, const float3* __restrict__ positions, AncestorBatchDev ab,
-                                          AncestorChunk chunk, KernelParams params, StoredIntervals stored,
-                                          float* __restrict__ ray_gains) {
+__global__ void __launch_bounds__(kMaxThreadsPerBlock, 2)
+merge_intervals_and_march(MapContext m, const float3* __restrict__ positions, AncestorBatchDev ab,
+                          AncestorChunk chunk, KernelParams params, StoredIntervals stored,
+                          float* __restrict__ ray_gains, const float4* __restrict__ ray_dirs) {
     int local = blockIdx.y;
     int candidate = chunk.cand_base + local;
     AncestorSet ancestors = ancestors_for(ab, candidate);
@@ -291,7 +323,8 @@ __global__ void merge_intervals_and_march(MapContext m, const float3* __restrict
     float3 cam_pos = positions[candidate];
 
     for (int idx = r0 + threadIdx.x; idx < r1; idx += blockDim.x) {
-        float3 ray_dir = fov_ray_dir(params, idx);
+        float4 rd = ray_dirs[idx];
+        float3 ray_dir = make_float3(rd.x, rd.y, rd.z);
 
         float2 seen_m[kMaxSeenIntervals];
         int seen_count = 0;
@@ -329,17 +362,14 @@ __global__ void merge_intervals_and_march(MapContext m, const float3* __restrict
         metres_to_voxels(seen_m, seen_count, params.voxel_size_m, seen_vox);
 
         float final_depth;
-        MarchRay mray = {cam_pos, ray_dir, sinf(fov_phi(params, idx))};
+        MarchRay mray = {cam_pos, ray_dir, rd.w};
         SeenSet seen = {seen_vox, seen_count};
         ray_gains[(size_t)candidate * rays + idx] = march_marginal_gain_traverse(m, mray, seen, params, &final_depth);
     }
 }
 
-__global__ void pick_yaw_and_render_depth(MapContext m, const float3* __restrict__ positions, AncestorBatchDev ab,
-                                          GainResults out, KernelParams params, const float* __restrict__ ray_gains,
-                                          const int* __restrict__ out_slot) {
+__global__ void pick_split_yaw(GainResults out, KernelParams params, const float* __restrict__ ray_gains) {
     __shared__ float s_yaw_gains[kThetaBinsMax];
-    __shared__ float s_best_yaw;
     int candidate = blockIdx.x;
     int ray_id = threadIdx.x;
     if (ray_id < params.theta_bins) s_yaw_gains[ray_id] = 0.0f;
@@ -357,14 +387,36 @@ __global__ void pick_yaw_and_render_depth(MapContext m, const float3* __restrict
         pick_yaw_window(s_yaw_gains, params, out.fixed_yaw, candidate, &max_gain, &center);
         out.gain[candidate] = max_gain;
         out.yaw[candidate]  = center;
-        s_best_yaw = center;
     }
-    __syncthreads();
+}
 
-    int buffer_rays = ab.cam.p_width * ab.cam.p_height;
-    CameraPose pose = {positions[candidate], s_best_yaw};
-    int depth_slot = out_slot[candidate];
-    generate_depth_buffer(m, ab.cam, pose, params, out.depth + (size_t)depth_slot * buffer_rays);
+__global__ void render_split_depth(MapContext m, const float3* __restrict__ positions, AncestorBatchDev ab,
+                                   GainResults out, KernelParams params, const int* __restrict__ out_slot) {
+    int candidate = blockIdx.y;
+    const gpuray::ParentCameraConfig& cam = ab.cam;
+    int buffer_rays = cam.p_width * cam.p_height;
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= buffer_rays) return;
+
+    CameraPose pose = {positions[candidate], out.yaw[candidate]};
+    float cos_y = cosf(pose.yaw),                  sin_y = sinf(pose.yaw);
+    float cos_p = cosf(params.camera_pitch_rad),   sin_p = sinf(params.camera_pitch_rad);
+    int u = idx % cam.p_width;
+    int v = idx / cam.p_width;
+
+    float x_cam = (u - cam.cx) / cam.fx;
+    float y_cam = (v - cam.cy) / cam.fy;
+    float z_cam = 1.0f;
+
+    float dir_x = (z_cam * cos_p - y_cam * sin_p) * cos_y + x_cam * sin_y;
+    float dir_y = (z_cam * cos_p - y_cam * sin_p) * sin_y - x_cam * cos_y;
+    float dir_z = -z_cam * sin_p - y_cam * cos_p;
+    float inv_norm = 1.0f / sqrtf(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z);
+    float3 dir = make_float3(dir_x * inv_norm, dir_y * inv_norm, dir_z * inv_norm);
+
+    float final_depth = march_first_hit(m, pose.pos, dir, params);
+    float cos_theta = rsqrtf(x_cam * x_cam + y_cam * y_cam + z_cam * z_cam);
+    out.depth[(size_t)out_slot[candidate] * buffer_rays + idx] = final_depth * cos_theta;
 }
 
 static KernelParams params_of(const GpuSensor& cfg) {
@@ -664,6 +716,85 @@ extern "C" void launch_marginal_gain_batch_fused(GpuMap map, GpuCandidates cands
     teardown_batch(mem, out);
 }
 
+struct SplitBatchLayout {
+    size_t cand, off, pos, yaw, R, depth_idx, out_slot, fixed_yaw, inputs, gain, yaw_out, words;
+};
+
+static SplitBatchLayout split_batch_layout(int nc, int total, bool fixed) {
+    SplitBatchLayout l;
+    size_t w = 0;
+    l.cand = w;      w += 3 * (size_t)nc;
+    l.off = w;       w += (size_t)nc + 1;
+    l.pos = w;       w += 3 * (size_t)total;
+    l.yaw = w;       w += total;
+    l.R = w;         w += 9 * (size_t)total;
+    l.depth_idx = w; w += total;
+    l.out_slot = w;  w += nc;
+    l.fixed_yaw = w; w += fixed ? nc : 0;
+    l.inputs = w;
+    l.gain = w;      w += nc;
+    l.yaw_out = w;   w += nc;
+    l.words = w;
+    return l;
+}
+
+static AncestorBatchDev setup_split_batch(const GpuMap& map, const GpuCandidates& cands,
+                                          const GpuAncestorBatch& anc, const KernelParams& params,
+                                          const gpuray::ParentCameraConfig& cam,
+                                          MapContext* m, BatchDeviceMem* mem, GainResults* out,
+                                          const float* fixed_yaws, float* d_pool, const int* out_slot_host,
+                                          GpuMarginalScratch* scratch, SplitBatchLayout* layout) {
+    int nc = cands.count;
+    int total = anc.total;
+    size_t per = (size_t)cam.p_width * cam.p_height;
+    SplitBatchLayout l = split_batch_layout(nc, total, fixed_yaws != nullptr);
+    float* h = static_cast<float*>(pinned_at_least(&scratch->host_batch, l.words * sizeof(float)));
+    float* d = static_cast<float*>(scratch_at_least(&scratch->batch, l.words * sizeof(float)));
+
+    for (int i = 0; i < nc; ++i) {
+        h[l.cand + 3 * i]     = cands.x[i];
+        h[l.cand + 3 * i + 1] = cands.y[i];
+        h[l.cand + 3 * i + 2] = cands.z[i];
+    }
+    memcpy(h + l.off,       anc.offsets,   (nc + 1) * sizeof(int));
+    memcpy(h + l.pos,       anc.pos,       (size_t)total * 3 * sizeof(float));
+    memcpy(h + l.yaw,       anc.yaw,       total * sizeof(float));
+    memcpy(h + l.R,         anc.R,         (size_t)total * 9 * sizeof(float));
+    memcpy(h + l.depth_idx, anc.depth_idx, total * sizeof(int));
+    memcpy(h + l.out_slot,  out_slot_host, nc * sizeof(int));
+    if (fixed_yaws) memcpy(h + l.fixed_yaw, fixed_yaws, nc * sizeof(float));
+    cudaMemcpy(d, h, l.inputs * sizeof(float), cudaMemcpyHostToDevice);
+
+    mem->d_cand      = reinterpret_cast<float3*>(d + l.cand);
+    mem->d_off       = reinterpret_cast<int*>(d + l.off);
+    mem->d_pos       = reinterpret_cast<float3*>(d + l.pos);
+    mem->d_yaw       = d + l.yaw;
+    mem->d_R         = reinterpret_cast<float3*>(d + l.R);
+    mem->d_depth_idx = reinterpret_cast<int*>(d + l.depth_idx);
+    mem->d_out_slot  = reinterpret_cast<int*>(d + l.out_slot);
+    mem->d_fixed_yaw = fixed_yaws ? d + l.fixed_yaw : nullptr;
+    mem->d_gain      = d + l.gain;
+    mem->d_yaw_out   = d + l.yaw_out;
+    mem->rays = params.theta_bins * params.rows_in_fov;
+    mem->nc = nc;
+    *layout = l;
+
+    *m = context_of(map);
+    *out = GainResults{mem->d_gain, mem->d_yaw_out, nullptr, d_pool};
+    out->fixed_yaw = mem->d_fixed_yaw;
+    AncestorBatchDev ab = {mem->d_off, mem->d_pos, mem->d_yaw, d_pool,
+                           mem->d_R, (int)per, cam, mem->d_depth_idx};
+    return ab;
+}
+
+static void teardown_split_batch(const BatchDeviceMem& mem, const SplitBatchLayout& l,
+                                 const GpuMarginalScratch* scratch, GpuResult out) {
+    float* h = static_cast<float*>(scratch->host_batch.ptr);
+    cudaMemcpy(h + l.gain, mem.d_gain, 2 * (size_t)mem.nc * sizeof(float), cudaMemcpyDeviceToHost);
+    memcpy(out.gain, h + l.gain,    mem.nc * sizeof(float));
+    memcpy(out.yaw,  h + l.yaw_out, mem.nc * sizeof(float));
+}
+
 extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands,
                                                  GpuAncestorBatch anc, GpuResult out,
                                                  GpuSensor cfg, float* kernel_ms,
@@ -676,7 +807,9 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     MapContext m;
     BatchDeviceMem mem;
     GainResults res;
-    AncestorBatchDev ab = setup_batch(map, cands, anc, params, cam, &m, &mem, &res, fixed_yaws, d_pool, out_slot);
+    SplitBatchLayout layout;
+    AncestorBatchDev ab = setup_split_batch(map, cands, anc, params, cam, &m, &mem, &res, fixed_yaws, d_pool, out_slot,
+                                            scratch, &layout);
 
     int nc = mem.nc;
     int rays = mem.rays;
@@ -711,17 +844,20 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     }
     float* d_ray_gains = static_cast<float*>(
         scratch_at_least(&scratch->ray_gains, (size_t)nc * rays * sizeof(float)));
+    float4* d_ray_dirs = static_cast<float4*>(scratch_at_least(&scratch->ray_dirs, (size_t)rays * sizeof(float4)));
 
     int sms = 1;
     cudaError_t query_err = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
     if (query_err != cudaSuccess) printf("CUDA ancestor-parallel device query error: %s\n", cudaGetErrorString(query_err));
     int threads = min(rays, kMaxThreadsPerBlock);
     int max_ray_blocks = (rays + threads - 1) / threads;
+    size_t parent_depth_bytes = (size_t)cam.p_width * cam.p_height * sizeof(float);
 
     cudaEvent_t t0, t1;
     cudaEventCreate(&t0);
     cudaEventCreate(&t1);
     cudaEventRecord(t0);
+    fill_ray_dirs<<<max_ray_blocks, threads>>>(params, d_ray_dirs);
     for (int c0 = 0; c0 < nc; c0 += cand_chunk) {
         int cc = min(cand_chunk, nc - c0);
         int chunk_max = max_ancestor_count(anc.offsets, c0, c0 + cc);
@@ -730,13 +866,17 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
             int ac = min(anc_chunk, chunk_max - a0);
             AncestorChunk chunk = {c0, a0, anc_chunk};
             if (ac > 0) {
-                collect_ancestor_intervals<<<dim3(ac, cc), threads>>>(mem.d_cand, ab, chunk, params, stored);
+                collect_ancestor_intervals<<<dim3(ac, cc), threads, parent_depth_bytes>>>(mem.d_cand, ab, chunk, params,
+                                                                                          stored, d_ray_dirs);
             }
             merge_intervals_and_march<<<dim3(ray_blocks, cc), threads>>>(m, mem.d_cand, ab, chunk, params, stored,
-                                                                         d_ray_gains);
+                                                                         d_ray_gains, d_ray_dirs);
         }
     }
-    pick_yaw_and_render_depth<<<nc, threads>>>(m, mem.d_cand, ab, res, params, d_ray_gains, mem.d_out_slot);
+    pick_split_yaw<<<nc, threads>>>(res, params, d_ray_gains);
+    int buffer_rays = cam.p_width * cam.p_height;
+    dim3 render_grid((buffer_rays + kRenderThreadsPerBlock - 1) / kRenderThreadsPerBlock, nc);
+    render_split_depth<<<render_grid, kRenderThreadsPerBlock>>>(m, mem.d_cand, ab, res, params, mem.d_out_slot);
     cudaEventRecord(t1);
     cudaEventSynchronize(t1);
     if (kernel_ms) cudaEventElapsedTime(kernel_ms, t0, t1);
@@ -746,7 +886,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     cudaError_t err = cudaGetLastError();
     if (err != cudaSuccess) printf("CUDA ancestor-parallel batch error: %s\n", cudaGetErrorString(err));
 
-    teardown_batch(mem, out);
+    teardown_split_batch(mem, layout, scratch, out);
 }
 
 __global__ void fill_float_kernel(float* p, size_t n, float v) {
@@ -780,12 +920,16 @@ extern "C" void wrapper_depth_pool_free(float* d_pool) {
 
 extern "C" void wrapper_marginal_scratch_free(GpuMarginalScratch* scratch) {
     GpuScratchBuffer* buffers[] = {&scratch->intervals, &scratch->counts, &scratch->merged,
-                                   &scratch->merged_counts, &scratch->ray_gains};
+                                   &scratch->merged_counts, &scratch->ray_gains, &scratch->batch,
+                                   &scratch->ray_dirs};
     for (GpuScratchBuffer* buffer : buffers) {
         cudaFree(buffer->ptr);
         buffer->ptr = nullptr;
         buffer->bytes = 0;
     }
+    cudaFreeHost(scratch->host_batch.ptr);
+    scratch->host_batch.ptr = nullptr;
+    scratch->host_batch.bytes = 0;
 }
 
 extern "C" void wrapper_cuda_malloc(uint8_t** dev_ptr, size_t size) {
