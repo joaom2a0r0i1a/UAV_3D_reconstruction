@@ -279,7 +279,7 @@ __global__ void fill_ray_dirs(KernelParams params, float4* __restrict__ ray_dirs
 __global__ void __launch_bounds__(kMaxThreadsPerBlock, 2)
 collect_ancestor_intervals(const float3* __restrict__ positions, AncestorBatchDev ab,
                            AncestorChunk chunk, KernelParams params, StoredIntervals stored,
-                           const float4* __restrict__ ray_dirs) {
+                           const float4* __restrict__ ray_dirs, bool stage_parent_depth) {
     int local = blockIdx.y;
     int candidate = chunk.cand_base + local;
     AncestorSet ancestors = ancestors_for(ab, candidate);
@@ -287,10 +287,12 @@ collect_ancestor_intervals(const float3* __restrict__ positions, AncestorBatchDe
     if (a >= ancestors.num) return;
     ParentFrame parent = ancestor_frame(ancestors, a);
     extern __shared__ float s_parent_depth[];
-    int pixels = parent.cam.p_width * parent.cam.p_height;
-    for (int i = threadIdx.x; i < pixels; i += blockDim.x) s_parent_depth[i] = parent.depth[i];
-    __syncthreads();
-    parent.depth = s_parent_depth;
+    if (stage_parent_depth) {
+        int pixels = parent.cam.p_width * parent.cam.p_height;
+        for (int i = threadIdx.x; i < pixels; i += blockDim.x) s_parent_depth[i] = parent.depth[i];
+        __syncthreads();
+        parent.depth = s_parent_depth;
+    }
     int rays = rays_per_candidate(params);
     size_t pair = chunk_pair(chunk, local, a);
     float3 cam_pos = positions[candidate];
@@ -392,10 +394,10 @@ __global__ void pick_split_yaw(GainResults out, KernelParams params, const float
 
 __global__ void render_split_depth(MapContext m, const float3* __restrict__ positions, AncestorBatchDev ab,
                                    GainResults out, KernelParams params, const int* __restrict__ out_slot) {
-    int candidate = blockIdx.y;
+    int candidate = blockIdx.x;
     const gpuray::ParentCameraConfig& cam = ab.cam;
     int buffer_rays = cam.p_width * cam.p_height;
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    int idx = blockIdx.y * blockDim.x + threadIdx.x;
     if (idx >= buffer_rays) return;
 
     CameraPose pose = {positions[candidate], out.yaw[candidate]};
@@ -852,6 +854,14 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     int threads = min(rays, kMaxThreadsPerBlock);
     int max_ray_blocks = (rays + threads - 1) / threads;
     size_t parent_depth_bytes = (size_t)cam.p_width * cam.p_height * sizeof(float);
+    int shared_optin_bytes = 0;
+    query_err = cudaDeviceGetAttribute(&shared_optin_bytes, cudaDevAttrMaxSharedMemoryPerBlockOptin, 0);
+    if (query_err != cudaSuccess) printf("CUDA ancestor-parallel device query error: %s\n", cudaGetErrorString(query_err));
+    bool stage_parent_depth = parent_depth_bytes <= (size_t)shared_optin_bytes;
+    size_t collect_shared_bytes = stage_parent_depth ? parent_depth_bytes : 0;
+    cudaError_t attr_err = cudaFuncSetAttribute(collect_ancestor_intervals, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                                (int)collect_shared_bytes);
+    if (attr_err != cudaSuccess) printf("CUDA ancestor-parallel attribute error: %s\n", cudaGetErrorString(attr_err));
 
     cudaEvent_t t0, t1;
     cudaEventCreate(&t0);
@@ -866,8 +876,8 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
             int ac = min(anc_chunk, chunk_max - a0);
             AncestorChunk chunk = {c0, a0, anc_chunk};
             if (ac > 0) {
-                collect_ancestor_intervals<<<dim3(ac, cc), threads, parent_depth_bytes>>>(mem.d_cand, ab, chunk, params,
-                                                                                          stored, d_ray_dirs);
+                collect_ancestor_intervals<<<dim3(ac, cc), threads, collect_shared_bytes>>>(
+                    mem.d_cand, ab, chunk, params, stored, d_ray_dirs, stage_parent_depth);
             }
             merge_intervals_and_march<<<dim3(ray_blocks, cc), threads>>>(m, mem.d_cand, ab, chunk, params, stored,
                                                                          d_ray_gains, d_ray_dirs);
@@ -875,7 +885,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     }
     pick_split_yaw<<<nc, threads>>>(res, params, d_ray_gains);
     int buffer_rays = cam.p_width * cam.p_height;
-    dim3 render_grid((buffer_rays + kRenderThreadsPerBlock - 1) / kRenderThreadsPerBlock, nc);
+    dim3 render_grid(nc, (buffer_rays + kRenderThreadsPerBlock - 1) / kRenderThreadsPerBlock);
     render_split_depth<<<render_grid, kRenderThreadsPerBlock>>>(m, mem.d_cand, ab, res, params, mem.d_out_slot);
     cudaEventRecord(t1);
     cudaEventSynchronize(t1);
