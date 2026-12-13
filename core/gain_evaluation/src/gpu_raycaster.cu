@@ -752,6 +752,8 @@ static AncestorBatchDev setup_split_batch(const GpuMap& map, const GpuCandidates
     SplitBatchLayout l = split_batch_layout(nc, total, fixed_yaws != nullptr);
     float* h = static_cast<float*>(pinned_at_least(&scratch->host_batch, l.words * sizeof(float)));
     float* d = static_cast<float*>(scratch_at_least(&scratch->batch, l.words * sizeof(float)));
+    *layout = l;
+    if (!h || !d) return AncestorBatchDev{};
 
     for (int i = 0; i < nc; ++i) {
         h[l.cand + 3 * i]     = cands.x[i];
@@ -779,7 +781,6 @@ static AncestorBatchDev setup_split_batch(const GpuMap& map, const GpuCandidates
     mem->d_yaw_out   = d + l.yaw_out;
     mem->rays = params.theta_bins * params.rows_in_fov;
     mem->nc = nc;
-    *layout = l;
 
     *m = context_of(map);
     *out = GainResults{mem->d_gain, mem->d_yaw_out, nullptr, d_pool};
@@ -812,6 +813,7 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     SplitBatchLayout layout;
     AncestorBatchDev ab = setup_split_batch(map, cands, anc, params, cam, &m, &mem, &res, fixed_yaws, d_pool, out_slot,
                                             scratch, &layout);
+    if (!scratch->host_batch.ptr || !scratch->batch.ptr) return;
 
     int nc = mem.nc;
     int rays = mem.rays;
@@ -847,6 +849,8 @@ extern "C" void launch_marginal_gain_batch_split(GpuMap map, GpuCandidates cands
     float* d_ray_gains = static_cast<float*>(
         scratch_at_least(&scratch->ray_gains, (size_t)nc * rays * sizeof(float)));
     float4* d_ray_dirs = static_cast<float4*>(scratch_at_least(&scratch->ray_dirs, (size_t)rays * sizeof(float4)));
+    bool merge_buffers_ready = !chunked_ancestors || (stored.merged && stored.merged_counts);
+    if (!stored.intervals || !stored.counts || !merge_buffers_ready || !d_ray_gains || !d_ray_dirs) return;
 
     int sms = 1;
     cudaError_t query_err = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
