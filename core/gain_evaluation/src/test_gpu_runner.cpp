@@ -333,7 +333,9 @@ static void run_refcheck(float vs) {
     GainEvaluator ev(nh);
 
     const float box_m = 12.0f;
+    const float cell_m = 0.2f;
     const int   dim = (int)lroundf(box_m / vs);
+    auto cell_of = [&](int voxel) { return (uint32_t)((voxel + 0.5f) * vs / cell_m); };
     voxblox::Layer<voxblox::TsdfVoxel> layer(vs, 16u);
     ev.setTsdfLayer(&layer);
     Eigen::Vector3d origin(-6.0, -6.0, -1.0);
@@ -343,7 +345,7 @@ static void run_refcheck(float vs) {
         for (int y = 0; y < dim; ++y) {
             for (int x = 0; x < dim; ++x) {
                 size_t i = (size_t)z * dim * dim + (size_t)y * dim + x;
-                uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)z * 83492791u);
+                uint32_t h = (cell_of(x) * 73856093u) ^ (cell_of(y) * 19349663u) ^ (cell_of(z) * 83492791u);
                 if ((h & 0x7fffffffu) % 7 == 0) {
                     flat[i] = kOccupied;
                 } else if ((h & 0x7fffffffu) % 3 == 0) {
@@ -396,8 +398,12 @@ static void run_refcheck(float vs) {
     double d_fused = ev.checkMarginalBatchedAgainstReference(nodes, optimize_yaw, fused_marginal_split, flips).first;
     double d_split = ev.checkMarginalBatchedAgainstReference(nodes, optimize_yaw, marginal_split, flips).first;
     double d_fixed = ev.checkMarginalBatchedAgainstReference(nodes, fixed_optimize_yaw, fused_marginal_split, flips).first;
-    printf("refcheck: voxel=%.3f %zu tree nodes | batched-vs-reference max|dGain|:  fused=%.3e  split=%.3e  fixed=%.3e\n",
-           vs, nodes.size(), d_fused, d_split, d_fixed);
+    double sum_gain = 0.0;
+    for (rrt_star::Node* nd : nodes) {
+        sum_gain += nd->gain;
+    }
+    printf("refcheck: voxel=%.3f %zu tree nodes sum_gain=%.4f | batched-vs-reference max|dGain|:  fused=%.3e  split=%.3e  fixed=%.3e\n",
+           vs, nodes.size(), sum_gain, d_fused, d_split, d_fixed);
     printf("          (expect ~1e-5 atomic-order floor; large => reference/fold bug)\n");
 }
 
