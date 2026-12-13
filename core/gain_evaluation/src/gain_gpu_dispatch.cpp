@@ -46,6 +46,7 @@ void GainEvaluator::cacheMapOnGPU(const std::vector<uint8_t>& flat_map, const Ei
             wrapper_cuda_free(d_map_);
         }
         wrapper_cuda_malloc(&d_map_, new_size);
+        throwOnGpuError("map allocation", new_size);
         cached_map_byte_size_ = new_size;
     }
 
