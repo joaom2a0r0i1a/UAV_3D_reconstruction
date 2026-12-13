@@ -596,29 +596,40 @@ __device__ inline float march_marginal_gain_traverse(const MapContext& m, const 
     return ray_gain;
 }
 
+struct CameraTrig {
+    float cos_y, sin_y, cos_p, sin_p;
+};
+
+__device__ inline CameraTrig camera_trig(float yaw, float pitch_rad) {
+    return {cosf(yaw), sinf(yaw), cosf(pitch_rad), sinf(pitch_rad)};
+}
+
+__device__ inline float depth_buffer_pixel(const MapContext& m, const gpuray::ParentCameraConfig& cam, float3 pos,
+                                           CameraTrig t, const KernelParams& p, int idx) {
+    int u = idx % cam.p_width;
+    int v = idx / cam.p_width;
+
+    float x_cam = (u - cam.cx) / cam.fx;
+    float y_cam = (v - cam.cy) / cam.fy;
+    float z_cam = 1.0f;
+
+    float dir_x = (z_cam * t.cos_p - y_cam * t.sin_p) * t.cos_y + x_cam * t.sin_y;
+    float dir_y = (z_cam * t.cos_p - y_cam * t.sin_p) * t.sin_y - x_cam * t.cos_y;
+    float dir_z = -z_cam * t.sin_p - y_cam * t.cos_p;
+    float inv_norm = 1.0f / sqrtf(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z);
+    float3 dir = make_float3(dir_x * inv_norm, dir_y * inv_norm, dir_z * inv_norm);
+
+    float final_depth = march_first_hit(m, pos, dir, p);
+    float cos_theta = rsqrtf(x_cam * x_cam + y_cam * y_cam + z_cam * z_cam);
+    return final_depth * cos_theta;
+}
+
 __device__ inline void generate_depth_buffer(const MapContext& m, const gpuray::ParentCameraConfig& cam,
                                              CameraPose pose, const KernelParams& p, float* depth_out) {
-    float cos_y = cosf(pose.yaw),             sin_y = sinf(pose.yaw);
-    float cos_p = cosf(p.camera_pitch_rad),   sin_p = sinf(p.camera_pitch_rad);
+    CameraTrig t = camera_trig(pose.yaw, p.camera_pitch_rad);
     int buffer_rays = cam.p_width * cam.p_height;
-
     for (int idx = threadIdx.x; idx < buffer_rays; idx += blockDim.x) {
-        int u = idx % cam.p_width;
-        int v = idx / cam.p_width;
-
-        float x_cam = (u - cam.cx) / cam.fx;
-        float y_cam = (v - cam.cy) / cam.fy;
-        float z_cam = 1.0f;
-
-        float dir_x = (z_cam * cos_p - y_cam * sin_p) * cos_y + x_cam * sin_y;
-        float dir_y = (z_cam * cos_p - y_cam * sin_p) * sin_y - x_cam * cos_y;
-        float dir_z = -z_cam * sin_p - y_cam * cos_p;
-        float inv_norm = 1.0f / sqrtf(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z);
-        float3 dir = make_float3(dir_x * inv_norm, dir_y * inv_norm, dir_z * inv_norm);
-
-        float final_depth = march_first_hit(m, pose.pos, dir, p);
-        float cos_theta = rsqrtf(x_cam * x_cam + y_cam * y_cam + z_cam * z_cam);
-        depth_out[idx] = final_depth * cos_theta;
+        depth_out[idx] = depth_buffer_pixel(m, cam, pose.pos, t, p, idx);
     }
 }
 

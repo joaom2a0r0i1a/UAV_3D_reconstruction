@@ -400,25 +400,8 @@ __global__ void render_split_depth(MapContext m, const float3* __restrict__ posi
     int idx = blockIdx.y * blockDim.x + threadIdx.x;
     if (idx >= buffer_rays) return;
 
-    CameraPose pose = {positions[candidate], out.yaw[candidate]};
-    float cos_y = cosf(pose.yaw),                  sin_y = sinf(pose.yaw);
-    float cos_p = cosf(params.camera_pitch_rad),   sin_p = sinf(params.camera_pitch_rad);
-    int u = idx % cam.p_width;
-    int v = idx / cam.p_width;
-
-    float x_cam = (u - cam.cx) / cam.fx;
-    float y_cam = (v - cam.cy) / cam.fy;
-    float z_cam = 1.0f;
-
-    float dir_x = (z_cam * cos_p - y_cam * sin_p) * cos_y + x_cam * sin_y;
-    float dir_y = (z_cam * cos_p - y_cam * sin_p) * sin_y - x_cam * cos_y;
-    float dir_z = -z_cam * sin_p - y_cam * cos_p;
-    float inv_norm = 1.0f / sqrtf(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z);
-    float3 dir = make_float3(dir_x * inv_norm, dir_y * inv_norm, dir_z * inv_norm);
-
-    float final_depth = march_first_hit(m, pose.pos, dir, params);
-    float cos_theta = rsqrtf(x_cam * x_cam + y_cam * y_cam + z_cam * z_cam);
-    out.depth[(size_t)out_slot[candidate] * buffer_rays + idx] = final_depth * cos_theta;
+    CameraTrig t = camera_trig(out.yaw[candidate], params.camera_pitch_rad);
+    out.depth[(size_t)out_slot[candidate] * buffer_rays + idx] = depth_buffer_pixel(m, cam, positions[candidate], t, params, idx);
 }
 
 static KernelParams params_of(const GpuSensor& cfg) {
