@@ -66,7 +66,7 @@ nothing in the repo.
 | `aep_fused_full.conf`, `aep_split_full.conf` | one full AEP marginal school exploration, fused or ancestor-parallel, benchmark off, to compare planning time |
 | `aep_fused_check.conf`, `aep_split_check.conf` | one short AEP marginal run, fused or ancestor-parallel, each batch checked against the per-node reference (`[bench_batch_check]` in rosout) |
 | `aep_rrtstar_smoke.conf`, `nbvp_rrtstar_smoke.conf` | one short school run per gain with the RRT* local tree, each replan checked against a fresh whole-tree evaluation (`[rescore_check]` in rosout) |
-| `school_aep_rrtstar.conf`, `school_nbvp_rrtstar.conf` | school, G_all, plain RRT vs RRT* local tree, 10v10 |
+| `school_aep_rrtstar.conf`, `school_nbvp_rrtstar.conf` | school, G_all, plain RRT vs RRT* local tree; AEP 10v10, RH-NBVP 5v5 |
 | `aep_school_GL.conf`, `nbvp_school_GL.conf` | school, rate_L objective, absolute vs marginal |
 | `nbvp_school_yawopt.conf` | school RH-NBVP with yaw optimization, absolute vs marginal |
 | `nbvp_school_nmax_sweep.conf` | school RH-NBVP node-count sweep |
