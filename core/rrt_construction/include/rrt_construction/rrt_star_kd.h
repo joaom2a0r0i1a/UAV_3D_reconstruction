@@ -31,6 +31,7 @@ class rrt_star {
         static constexpr int kNoDepthSlot = -1;
         int depth_slot = kNoDepthSlot;
         bool depth_in_pool = false;
+        bool off_steer = false;
 
         Node(const Eigen::Vector4d& p);
     };
@@ -113,7 +114,7 @@ class rrt_star {
 
     void chooseParent(Node* point, const std::vector<Node*>& nearbyNodes);
 
-    void rewire(Node* new_node, std::vector<Node*>& nearby_nodes, double radius);
+    int rewire(Node* new_node, std::vector<Node*>& nearby_nodes, double radius);
 
     void propagateCost(Node* node);
 

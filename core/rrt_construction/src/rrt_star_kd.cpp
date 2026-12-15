@@ -119,7 +119,8 @@ void rrt_star::chooseParent(Node* new_node, const std::vector<Node*>& nearbyNode
     new_node->cost = minCost;
 }
 
-void rrt_star::rewire(Node* new_node, std::vector<Node*>& nearby_nodes, double radius) {
+int rrt_star::rewire(Node* new_node, std::vector<Node*>& nearby_nodes, double radius) {
+    int reparented = 0;
     for (Node* node : nearby_nodes) {
         double new_cost = new_node->cost + (node->point.head<3>() - new_node->point.head<3>()).norm();
         if (new_cost < node->cost) {
@@ -133,9 +134,12 @@ void rrt_star::rewire(Node* new_node, std::vector<Node*>& nearby_nodes, double r
             node->parent = new_node;
             new_node->children.push_back(node);
             node->cost = new_cost;
+            node->off_steer = true;
+            ++reparented;
             propagateCost(node);
         }
     }
+    return reparented;
 }
 
 void rrt_star::propagateCost(Node* node) {
