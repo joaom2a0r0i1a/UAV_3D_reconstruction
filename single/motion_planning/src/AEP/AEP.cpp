@@ -766,6 +766,7 @@ void AEP::initialize(mrs_msgs::ReferenceStamped initial_reference) {
 }
 
 void AEP::rotate() {
+    const ros::WallTime rotate_t0 = ros::WallTime::now();
     mrs_msgs::ReferenceStamped initial_reference;
     initial_reference.header.frame_id = ns + "/" + frame_id;
     initial_reference.header.stamp = ros::Time::now();
@@ -780,6 +781,7 @@ void AEP::rotate() {
         // Max yaw rate is 0.5 rad/s so we wait 0.4*M_PI seconds between points
         ros::Duration(0.4 * M_PI).sleep();
     }
+    rotate_ms_ += (ros::WallTime::now() - rotate_t0).toSec() * 1000.0;
 }
 
 bool AEP::callbackStart(std_srvs::Trigger::Request& req, std_srvs::Trigger::Response& res) {
@@ -915,8 +917,11 @@ void AEP::timerMain(const ros::TimerEvent& event) {
             retreating_ = false;
             {
                 ros::WallTime plan_t0 = ros::WallTime::now();
+                rotate_ms_ = 0.0;
                 planStep();
-                total_planning_ms_ += (ros::WallTime::now() - plan_t0).toSec() * 1000.0;
+                const double step_ms = (ros::WallTime::now() - plan_t0).toSec() * 1000.0;
+                total_planning_ms_ += step_ms;
+                ROS_INFO("[AEP]: Replan planning time %.1f ms", step_ms - rotate_ms_);
             }
             clear_all_voxels();
 

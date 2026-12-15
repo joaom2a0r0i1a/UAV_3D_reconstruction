@@ -4,7 +4,9 @@ import rosbag
 from path_vel_at95 import DATA, TOPIC, t95_of, stats, label_runs, print_label_header
 
 LINE_RE = re.compile(r'computed in ([0-9.]+) ms')
+REPLAN_RE = re.compile(r'Replan planning time ([0-9.]+) ms')
 GLOBAL_TAG = 'Global tree'
+GLOBAL_MARK = 'Going to Global Planning'
 PLANNER_NODE = '/planner_node'
 BAG_RE = re.compile(r'\[FLAG\] Rosbag: (\S+)')
 TOTAL_RE = re.compile(r'total_planning_time_ms=([0-9.]+) iterations=(\d+)')
@@ -14,12 +16,20 @@ NAN = float('nan')
 def timing_lines(bag_path):
     with rosbag.Bag(bag_path) as bag:
         t0 = next(bag.read_messages(topics=[TOPIC]))[1].header.stamp.to_sec()
-        lines = []
+        tree, replan, went_global = [], [], False
         for _, msg, _ in bag.read_messages(topics=['/rosout']):
+            if not msg.name.endswith(PLANNER_NODE):
+                continue
+            t = msg.header.stamp.to_sec() - t0
+            went_global = went_global or GLOBAL_MARK in msg.msg
+            r = REPLAN_RE.search(msg.msg)
             m = LINE_RE.search(msg.msg)
-            if m and msg.name.endswith(PLANNER_NODE):
-                lines.append((msg.header.stamp.to_sec() - t0, GLOBAL_TAG in msg.msg, float(m.group(1))))
-    return lines
+            if r:
+                replan.append((t, went_global, float(r.group(1))))
+                went_global = False
+            elif m:
+                tree.append((t, GLOBAL_TAG in msg.msg, float(m.group(1))))
+    return replan or tree
 
 
 def mean(v):

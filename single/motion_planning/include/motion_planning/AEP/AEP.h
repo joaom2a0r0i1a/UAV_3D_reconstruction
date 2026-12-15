@@ -240,6 +240,7 @@ class AEP {
     int collision_id_counter_;
     int iteration_;
     double total_planning_ms_ = 0.0;
+    double rotate_ms_ = 0.0;
     bool stats_written_ = false;
 
     // Instances
