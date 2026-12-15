@@ -22,14 +22,14 @@ def timing_lines(bag_path):
                 continue
             t = msg.header.stamp.to_sec() - t0
             went_global = went_global or GLOBAL_MARK in msg.msg
-            r = REPLAN_RE.search(msg.msg)
-            m = LINE_RE.search(msg.msg)
-            if r:
-                replan.append((t, went_global, float(r.group(1))))
+            replan_match = REPLAN_RE.search(msg.msg)
+            tree_match = LINE_RE.search(msg.msg)
+            if replan_match:
+                replan.append((t, went_global, float(replan_match.group(1))))
                 went_global = False
-            elif m:
-                tree.append((t, GLOBAL_TAG in msg.msg, float(m.group(1))))
-    return replan or tree
+            elif tree_match:
+                tree.append((t, GLOBAL_TAG in msg.msg, float(tree_match.group(1))))
+    return (replan, 'replan') if replan else (tree, 'tree')
 
 
 def mean(v):
@@ -46,6 +46,7 @@ if __name__ == '__main__':
         ld = os.path.join(DATA, L)
         runs = label_runs(ld)
         cols = {k: [] for k in ('replans', 'mean', 'local', 'global', 'plan95', 'total', 'planstep')}
+        sources = {'replan': 0, 'tree': 0}
         print_label_header(L)
         for r in runs:
             name = os.path.basename(r)
@@ -56,10 +57,11 @@ if __name__ == '__main__':
             if bag is None or not os.path.exists(bag):
                 print(f'  {name}: no bag -> excluded')
                 continue
-            lines = timing_lines(bag)
+            lines, source = timing_lines(bag)
             if not lines:
                 print(f'  {name}: no timing lines -> excluded')
                 continue
+            sources[source] += 1
             loc = [ms for _, g, ms in lines if not g]
             glo = [ms for _, g, ms in lines if g]
             total = sum(ms for _, _, ms in lines) / 1000.0
@@ -77,6 +79,7 @@ if __name__ == '__main__':
                   f'mean={mean(loc + glo):.1f}ms (local {mean(loc):.1f}, global {mean(glo):.1f})  '
                   f't95={t95s}  plan@95={p95s}  total={total:6.1f}s  planStep={planstep:6.1f}s  iterations={iters}')
         k95 = sum(1 for x in cols['plan95'] if not math.isnan(x))
+        print(f'  timing source: Replan lines in {sources["replan"]} runs, tree lines in {sources["tree"]} runs')
         print(f'  -> N={len(cols["replans"])}/{len(runs)}  replans={fmt(cols["replans"])}  mean={fmt(cols["mean"])}ms  '
               f'local={fmt(cols["local"])}ms  global={fmt(cols["global"])}ms  '
               f'plan@95={fmt(cols["plan95"])}s ({k95}/{len(cols["replans"])} reached)  '
