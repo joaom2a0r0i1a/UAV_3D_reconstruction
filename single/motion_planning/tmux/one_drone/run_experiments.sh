@@ -68,7 +68,6 @@ write_overrides() {
 }
 
 write_env() {
-  # Args rrt_star marginal_gain compute split benchmark datadir time_limit_min
   cat >"$ENV_FILE" <<EOF
 export PLANNER_RRT_STAR=$1
 export AEP_MARGINAL_GAIN=$2
