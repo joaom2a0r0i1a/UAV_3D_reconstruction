@@ -18,6 +18,7 @@ rrt:
   execution_horizon: 1 # executed steps per replan
   fixed_step: false    # every edge exactly step_size when true
   tolerance: 0.5       # [m]
+  rrt_star: false      # RRT* parent choice and rewiring | plain RRT
 
 evaluation:
   marginal_gain: false  # marginal | absolute gain

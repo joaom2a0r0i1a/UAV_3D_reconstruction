@@ -448,7 +448,7 @@ ALL_LABELS="${ALL_LABELS# }"
 # ---- Run Each Condition ----
 if [ "$DO_RUN" = 1 ]; then
   for c in "${CONDITIONS[@]}"; do
-    IFS='|' read -r f1 f2 f3 f4 f5 f6 f7 f8 f9 <<<"$c"
+    IFS='|' read -r f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 <<<"$c"
     label="$f1"
     gain="$f2"
     if [ "$PLANNER" = aep ]; then
@@ -476,7 +476,7 @@ if [ "$DO_RUN" = 1 ]; then
       set_nbvp "$optyaw" "$nmax" "$nterm" "$step" "$fixed" "$objective" "$horizon"
       preflight "$WORLD" "$PLANNER"
       case "$gain" in marg) mspec=true ;; *) mspec=false ;; esac
-      run_cond "$label" "$mspec" false
+      run_cond "$label" "$mspec" "${f10:-false}"
     fi
   done
 else

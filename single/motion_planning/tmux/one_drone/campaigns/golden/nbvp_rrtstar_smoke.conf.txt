@@ -1,0 +1,25 @@
+### DRY-RUN — editing temp copies in <TMPD>, no launches, no real writes ###
+[TIME] AEP benchmark suite=rescore_check
+==========================================================
+[TIME] CAMPAIGN nbvp_rrtstar_smoke.conf: world=school planner=nbvp N=1 T=410s voxel=0.2m early_stop=false
+[TIME] conditions: 2  keep=multi_series_rrtstar_smoke_nbvp
+==========================================================
+[TIME] world -> school (grass_plane_school.world, spawn -22 0 0.5 0, uav_radius=1.5, AEP N=50/300, RH_NBVP N=50/300)
+[TIME] planner -> rhnbvp
+[TIME] RH_NBVP optimize_yaw=true N_max=250 N_term=500 step=2.0 fixed_step=false objective=expdecay horizon=1
+[TIME] PREFLIGHT OK, school / nbvp
+[TIME] ===== RRTS_SMOKE_RH_NBVP_abs START (target N=1 x 410s, early_stop=false, spec=RRTS_SMOKE_RH_NBVP_abs:true:false:gpu:false:true) =====
+       DRY: AEP_EARLY_STOP=false AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "RRTS_SMOKE_RH_NBVP_abs" "1" "410" "RRTS_SMOKE_RH_NBVP_abs:true:false:gpu:false:true"
+[TIME] RH_NBVP optimize_yaw=true N_max=250 N_term=500 step=2.0 fixed_step=false objective=expdecay horizon=1
+[TIME] PREFLIGHT OK, school / nbvp
+[TIME] ===== RRTS_SMOKE_RH_NBVP_marg START (target N=1 x 410s, early_stop=false, spec=RRTS_SMOKE_RH_NBVP_marg:true:true:gpu:false:true) =====
+       DRY: AEP_EARLY_STOP=false AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "RRTS_SMOKE_RH_NBVP_marg" "1" "410" "RRTS_SMOKE_RH_NBVP_marg:true:true:gpu:false:true"
+[TIME] === EVAL stage-1 per label (school GT=school eval_mode=gt evaluate=true evaluate_volume=false) ===
+       DRY: eval stage-1 RRTS_SMOKE_RH_NBVP_abs (target_directory=data/RRTS_SMOKE_RH_NBVP_abs gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-1 RRTS_SMOKE_RH_NBVP_marg (target_directory=data/RRTS_SMOKE_RH_NBVP_marg gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-2 multi_series series_labels=RRTS_SMOKE_RH_NBVP_abs,RRTS_SMOKE_RH_NBVP_marg eval_mode=gt evaluate=true evaluate_volume=false -> mv multi_series_evaluation -> multi_series_rrtstar_smoke_nbvp
+
+### DRY-RUN diffs (temp copies vs repo) ###
+[TIME] === CAMPAIGN DONE — summary at <TMPD>/DECISION_SUMMARY_RRTSTAR_SMOKE_RH_NBVP.txt ===

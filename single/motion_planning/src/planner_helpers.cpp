@@ -86,6 +86,44 @@ void logTreeNodes(rrt_star& tree, double lambda) {
     }
 }
 
+rrt_star::Node* addNodeRRTStar(rrt_star& tree, GainEvaluator& seg, std::unique_ptr<rrt_star::Node> node,
+                               double radius, int& rewires) {
+    rrt_star::Node* steer_parent = node->parent;
+    std::vector<rrt_star::Node*> nearby;
+    tree.findNearbyKD(node.get(), radius, nearby);
+    tree.chooseParent(node.get(), nearby);
+    if (!node->parent) {
+        node->parent = steer_parent;
+        seg.computeCost(node.get());
+    }
+    node->off_steer = node->parent != steer_parent;
+    rrt_star::Node* added = tree.addKDTreeNode(std::move(node));
+    rewires += tree.rewire(added, nearby, radius);
+    return added;
+}
+
+void logTreeStats(rrt_star::Node* root, const std::vector<rrt_star::Node*>& nodes, int rewires,
+                  rrt_star::Node* best_node) {
+    double ratio_sum = 0.0;
+    int ratio_count = 0;
+    for (rrt_star::Node* nd : nodes) {
+        const double straight = (nd->point.head<3>() - root->point.head<3>()).norm();
+        if (straight > 0.0) {
+            ratio_sum += nd->cost / straight;
+            ++ratio_count;
+        }
+    }
+    int best_depth = 0;
+    bool branch_rewired = false;
+    for (rrt_star::Node* a = best_node; a && a->parent; a = a->parent) {
+        ++best_depth;
+        branch_rewired = branch_rewired || a->off_steer;
+    }
+    ROS_INFO("[tree_stats] nodes=%zu rewires=%d cost_ratio_mean=%.4f best_cost=%.3f best_depth=%d branch_rewired=%d",
+             nodes.size(), rewires, ratio_count > 0 ? ratio_sum / ratio_count : 0.0,
+             best_node ? best_node->cost : 0.0, best_depth, branch_rewired ? 1 : 0);
+}
+
 void visualize_tree(ros::Publisher& pub_markers, const std::string& frame_id, const std::string& ns,
                     const std::vector<rrt_star::Node*>& nodes) {
     visualization_msgs::Marker edges;
@@ -520,6 +558,61 @@ void benchmarkFusedVsSplit(GainEvaluator& seg, const std::vector<rrt_star::Node*
     for (size_t i = 0; i < n; ++i) {
         nodes[i]->gain = saved_gain[i];
         nodes[i]->point[3] = saved_yaw[i];
+    }
+}
+
+void benchmarkRescoreCheck(GainEvaluator& seg, const std::vector<rrt_star::Node*>& tree,
+                           const std::function<void(const std::vector<rrt_star::Node*>&)>& evaluate,
+                           double lambda, rrt_star::Node* best_node, rrt_star::Node* no_best,
+                           const std::string& suite) {
+    if (tree.empty() || suite.find("rescore_check") == std::string::npos) {
+        return;
+    }
+    std::vector<rrt_star::Node*> nodes = tree;
+    rrt_star::sortByDepth(nodes);
+    const size_t n = nodes.size();
+    std::vector<rrt_star::Node> saved;
+    saved.reserve(n);
+    for (rrt_star::Node* nd : nodes) {
+        saved.emplace_back(nd->point);
+        saved.back().gain = nd->gain;
+        saved.back().absolute_gain = nd->absolute_gain;
+        saved.back().absolute_yaw = nd->absolute_yaw;
+        saved.back().score = nd->score;
+        saved.back().cum_gain = nd->cum_gain;
+    }
+
+    evaluate(nodes);
+    double max_dgain = 0.0;
+    long yaw_flips = 0;
+    long rewired_scored = 0;
+    rrt_star::Node* fresh_best = no_best;
+    double fresh_best_score = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        rrt_star::Node* nd = nodes[i];
+        seg.computeScore(nd, lambda);
+        if (nd->score > fresh_best_score) {
+            fresh_best_score = nd->score;
+            fresh_best = nd;
+        }
+        max_dgain = std::max(max_dgain, std::abs(nd->gain - saved[i].gain));
+        if (std::fabs(std::remainder(nd->point[3] - saved[i].point[3], 2.0 * M_PI)) > 1e-4) {
+            ++yaw_flips;
+        }
+        if (nd->off_steer) {
+            ++rewired_scored;
+        }
+    }
+    ROS_INFO("[rescore_check] nodes=%zu max|dGain|=%.3e yaw_flips=%ld best_same=%d rewired_scored=%ld",
+             n, max_dgain, yaw_flips, fresh_best == best_node ? 1 : 0, rewired_scored);
+
+    for (size_t i = 0; i < n; ++i) {
+        nodes[i]->point[3] = saved[i].point[3];
+        nodes[i]->gain = saved[i].gain;
+        nodes[i]->absolute_gain = saved[i].absolute_gain;
+        nodes[i]->absolute_yaw = saved[i].absolute_yaw;
+        nodes[i]->score = saved[i].score;
+        nodes[i]->cum_gain = saved[i].cum_gain;
     }
 }
 

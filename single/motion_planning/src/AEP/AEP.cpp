@@ -29,6 +29,7 @@ AEP::AEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     param_loader.loadParam("local_planning/min_edge_length", min_edge_length_, 0.2);
     param_loader.loadParam("local_planning/tolerance", tolerance);
     param_loader.loadParam("local_planning/g_zero", g_zero);
+    param_loader.loadParam("local_planning/rrt_star", rrt_star_, false);
 
     // RRT* Tree (global Planning)
     param_loader.loadParam("global_planning/N_min_nodes", N_min_nodes);
@@ -236,6 +237,9 @@ rrt_star::Node* AEP::expandTreeNode(rrt_star::Node* root_ptr) {
     new_node->gain = 0.0;
     new_node->score = 0.0;
     segment_evaluator.computeCost(new_node.get());
+    if (rrt_star_) {
+        return planner_helpers::addNodeRRTStar(RRTStar, segment_evaluator, std::move(new_node), radius, rewire_count_);
+    }
     return RRTStar.addKDTreeNode(std::move(new_node));
 }
 
@@ -243,6 +247,7 @@ void AEP::localPlannerGPU() {
     best_score_ = 0;
     rrt_star::Node* best_node = nullptr;
     int j = 1;
+    rewire_count_ = 0;
     auto tree_t0 = std::chrono::high_resolution_clock::now();
     ROS_INFO("[AEP]: Start Expanding Local");
 
@@ -373,6 +378,7 @@ void AEP::localPlannerGPU() {
 
         // Switch to Global Planner
         if (j >= N_termination) {
+            logReplanTree(root_ptr, best_node);
             logTreeNodes();
             cacheHighGainNodes();
             ROS_INFO("[AEP]: Going to Global Planning");
@@ -384,6 +390,7 @@ void AEP::localPlannerGPU() {
         }
     }
 
+    logReplanTree(root_ptr, best_node);
     logTreeNodes();
     cacheHighGainNodes();
 
@@ -417,6 +424,16 @@ void AEP::evaluateGains(const std::vector<rrt_star::Node*>& nodes) {
 
 std::vector<rrt_star::Node*> AEP::collectTreeNodes() {
     return planner_helpers::collectTreeNodes(RRTStar);
+}
+
+void AEP::logReplanTree(rrt_star::Node* root_ptr, rrt_star::Node* best_node) {
+    std::vector<rrt_star::Node*> tree = collectTreeNodes();
+    planner_helpers::logTreeStats(root_ptr, tree, rewire_count_, best_node);
+    if (benchmark_mode) {
+        planner_helpers::benchmarkRescoreCheck(
+            segment_evaluator, tree, [this](const std::vector<rrt_star::Node*>& nodes) { evaluateGains(nodes); },
+            lambda, best_node, nullptr, bench_suite_);
+    }
 }
 
 // Path Sum from Root

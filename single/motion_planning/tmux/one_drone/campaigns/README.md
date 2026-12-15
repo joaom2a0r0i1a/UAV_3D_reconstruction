@@ -48,13 +48,14 @@ nothing in the repo.
 - node set (optional, empty keeps the world default)
 - `split` = `false` \| `true` (optional, default false): marginal gain on the ancestor-parallel path instead of the fused kernel
 
-**RH_NBVP:** `label|gain|nmax|nterm|step|fixed|optyaw|objective|horizon`
+**RH_NBVP:** `label|gain|nmax|nterm|step|fixed|optyaw|objective|horizon|rrt_star`
 - `gain` = `abs` \| `marg`
 - `nterm` MUST be `> nmax` (receding-horizon ceiling, asserted)
 - `fixed` = `fixed_step` (true = every edge == step_size)
 - `optyaw` = `optimize_yaw` (optional, default true)
 - `objective` = `expdecay` \| `rate_L` (optional, default expdecay)
 - `horizon` = execution horizon in steps (optional, default 1)
+- `rrt_star` = `false` \| `true` (optional, default false)
 
 ## Presets
 
@@ -64,6 +65,7 @@ nothing in the repo.
 | `kaep_smoke.conf` | one short KAEP marginal run, kinodynamic planner and voxblox raycaster check |
 | `aep_fused_full.conf`, `aep_split_full.conf` | one full AEP marginal school exploration, fused or ancestor-parallel, benchmark off, to compare planning time |
 | `aep_fused_check.conf`, `aep_split_check.conf` | one short AEP marginal run, fused or ancestor-parallel, each batch checked against the per-node reference (`[bench_batch_check]` in rosout) |
+| `aep_rrtstar_smoke.conf`, `nbvp_rrtstar_smoke.conf` | one short school run per gain with the RRT* local tree, each replan checked against a fresh whole-tree evaluation (`[rescore_check]` in rosout) |
 | `aep_school_GL.conf`, `nbvp_school_GL.conf` | school, rate_L objective, absolute vs marginal |
 | `nbvp_school_yawopt.conf` | school RH-NBVP with yaw optimization, absolute vs marginal |
 | `nbvp_school_nmax_sweep.conf` | school RH-NBVP node-count sweep |

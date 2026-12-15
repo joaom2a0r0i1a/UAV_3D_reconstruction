@@ -63,6 +63,7 @@ class AEP {
     void evaluateGains(const std::vector<rrt_star::Node*>& nodes);
     void benchmarkGains(const std::vector<rrt_star::Node*>& nodes, const char* phase = "local");
     std::vector<rrt_star::Node*> collectTreeNodes();
+    void logReplanTree(rrt_star::Node* root_ptr, rrt_star::Node* best_node);
     std::unordered_map<rrt_star::Node*, double> pathUnion(rrt_star::Node* root_ptr, bool use_marginal);
     void cacheHighGainNodes();
     void logTreeNodes();
@@ -145,6 +146,8 @@ class AEP {
     double tolerance;
     int num_yaw_samples;
     double g_zero;
+    bool rrt_star_ = false;
+    int rewire_count_ = 0;
 
     // RRT* Parameters
     int N_min_nodes;

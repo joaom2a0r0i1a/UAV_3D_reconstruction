@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <cstdint>
+#include <functional>
 #include <Eigen/Core>
 #include <ros/publisher.h>
 #include <visualization_msgs/Marker.h>
@@ -40,6 +41,12 @@ bool inBoundingBox(const Eigen::Vector4d& p, float min_x, float max_x, float min
 // Log each non-root node's gain / score-contribution / score.
 void logTreeNodes(rrt_star& tree, double lambda);
 
+rrt_star::Node* addNodeRRTStar(rrt_star& tree, GainEvaluator& seg, std::unique_ptr<rrt_star::Node> node,
+                               double radius, int& rewires);
+
+void logTreeStats(rrt_star::Node* root, const std::vector<rrt_star::Node*>& nodes, int rewires,
+                  rrt_star::Node* best_node);
+
 /*                RVIZ MARKERS               */
 void visualize_tree(ros::Publisher& pub_markers, const std::string& frame_id, const std::string& ns,
                     const std::vector<rrt_star::Node*>& nodes);
@@ -72,6 +79,11 @@ void benchmarkTiming(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nod
 
 void benchmarkFusedVsSplit(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nodes,
                            bool optimize_yaw, bool marginal_split, int replan_count, const char* phase);
+
+void benchmarkRescoreCheck(GainEvaluator& seg, const std::vector<rrt_star::Node*>& tree,
+                           const std::function<void(const std::vector<rrt_star::Node*>&)>& evaluate,
+                           double lambda, rrt_star::Node* best_node, rrt_star::Node* no_best,
+                           const std::string& suite);
 
 // Run the named suites
 void runBenchSuite(GainEvaluator& seg, const std::vector<rrt_star::Node*>& nodes,

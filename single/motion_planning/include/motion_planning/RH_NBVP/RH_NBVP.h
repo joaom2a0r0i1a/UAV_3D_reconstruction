@@ -130,6 +130,8 @@ class RH_NBVP {
     double step_size;
     double min_edge_length_;
     bool fixed_step;
+    bool rrt_star_ = false;
+    int rewire_count_ = 0;
     double tolerance;
     int num_yaw_samples;
 

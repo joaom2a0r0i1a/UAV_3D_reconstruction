@@ -40,6 +40,8 @@ write_overrides() {
   add() { [ -n "$2" ] && echo "$1 $2"; }
   {
     [ "$PLANNER_KIND" = aep ] || [ "$PLANNER_KIND" = rhnbvp ] && add path/uav_radius "$PLANNER_UAV_RADIUS"
+    [ "$PLANNER_KIND" = aep ] && [ "$PLANNER_RRT_STAR" = true ] && add local_planning/rrt_star true
+    [ "$PLANNER_KIND" = rhnbvp ] && [ "$PLANNER_RRT_STAR" = true ] && add rrt/rrt_star true
     if [ "$PLANNER_KIND" = aep ]; then
       add path/waypoint_reach_distance "$PLANNER_WP_REACH"
       add local_planning/g_zero "$PLANNER_G_ZERO"
@@ -66,8 +68,9 @@ write_overrides() {
 }
 
 write_env() {
-  # Args (unused) marginal_gain compute split benchmark datadir time_limit_min
+  # Args rrt_star marginal_gain compute split benchmark datadir time_limit_min
   cat >"$ENV_FILE" <<EOF
+export PLANNER_RRT_STAR=$1
 export AEP_MARGINAL_GAIN=$2
 export AEP_COMPUTE=$3
 export AEP_MARGINAL_SPLIT=$4

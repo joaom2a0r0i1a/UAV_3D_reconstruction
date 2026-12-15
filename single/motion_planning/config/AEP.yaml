@@ -17,6 +17,7 @@ local_planning:
   min_edge_length: 0.2 # [m]
   tolerance: 1.5       # [m]
   g_zero: 5.0
+  rrt_star: false      # RRT* parent choice and rewiring | plain RRT
 
 global_planning:
   N_min_nodes: 300

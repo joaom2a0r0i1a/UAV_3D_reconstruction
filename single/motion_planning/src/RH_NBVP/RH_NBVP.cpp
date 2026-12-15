@@ -33,6 +33,7 @@ RH_NBVP::RH_NBVP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     param_loader.loadParam("rrt/fixed_step", fixed_step, false);
     param_loader.loadParam("rrt/execution_horizon", execution_horizon_, 1);
     param_loader.loadParam("rrt/tolerance", tolerance);
+    param_loader.loadParam("rrt/rrt_star", rrt_star_, false);
 
     // Gain Evaluation
     param_loader.loadParam("evaluation/marginal_gain", marginal_gain, false);
@@ -227,6 +228,9 @@ rrt_star::Node* RH_NBVP::expandTreeNode(rrt_star::Node* root_ptr) {
     new_node->score = 0.0;
     new_node->cum_gain = 0.0;
     segment_evaluator.computeCost(new_node.get());
+    if (rrt_star_) {
+        return planner_helpers::addNodeRRTStar(RRTStar, segment_evaluator, std::move(new_node), radius, rewire_count_);
+    }
     return RRTStar.addKDTreeNode(std::move(new_node));
 }
 
@@ -272,6 +276,7 @@ void RH_NBVP::planStep() {
     rrt_star::Node* best_node = root_ptr;
 
     int j = 1;
+    rewire_count_ = 0;
 
     // Reuse Remaining Best Branch
     const size_t reAddStart = (size_t)exec_horizon_limit_ + 1;
@@ -402,6 +407,13 @@ void RH_NBVP::planStep() {
         ++capture_count_;
     }
 
+    std::vector<rrt_star::Node*> tree = collectTreeNodes();
+    planner_helpers::logTreeStats(root_ptr, tree, rewire_count_, best_node);
+    if (benchmark_mode) {
+        planner_helpers::benchmarkRescoreCheck(
+            segment_evaluator, tree, [this](const std::vector<rrt_star::Node*>& nodes) { evaluateGains(nodes); },
+            lambda, best_node, root_ptr, bench_suite_);
+    }
     logTreeNodes();
 
     if (benchmark_mode) {
@@ -417,7 +429,7 @@ void RH_NBVP::planStep() {
         return;
     }
 
-    if (!benchmark_mode && best_node) {
+    if (best_node) {
         double tree_ms = std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - tree_t0).count();
         ROS_INFO("[RH_NBVP]: Chosen node [%.2f, %.2f, %.2f] score=%.3f gain=%.3f | tree computed in %.1f ms",
                  best_node->point[0], best_node->point[1], best_node->point[2], best_node->score, best_node->gain, tree_ms);

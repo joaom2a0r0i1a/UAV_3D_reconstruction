@@ -1,0 +1,27 @@
+### DRY-RUN — editing temp copies in <TMPD>, no launches, no real writes ###
+[TIME] AEP benchmark suite=rescore_check
+==========================================================
+[TIME] CAMPAIGN aep_rrtstar_smoke.conf: world=school planner=aep N=1 T=410s voxel=0.2m early_stop=false
+[TIME] conditions: 2  keep=multi_series_rrtstar_smoke_aep
+==========================================================
+[TIME] world -> school (grass_plane_school.world, spawn -22 0 0.5 0, uav_radius=1.5, AEP N=50/300, RH_NBVP N=50/300)
+[TIME] planner -> aep
+[TIME] AEP gain=abs (marginal_gain=false)
+[TIME] AEP objective=expdecay
+[TIME] PREFLIGHT OK, school / aep
+[TIME] ===== RRTS_SMOKE_AEP_abs START (target N=1 x 410s, early_stop=false, spec=RRTS_SMOKE_AEP_abs:true:false:gpu:false:true) =====
+       DRY: AEP_EARLY_STOP=false AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "RRTS_SMOKE_AEP_abs" "1" "410" "RRTS_SMOKE_AEP_abs:true:false:gpu:false:true"
+[TIME] AEP gain=marg (marginal_gain=true)
+[TIME] AEP objective=expdecay
+[TIME] PREFLIGHT OK, school / aep
+[TIME] ===== RRTS_SMOKE_AEP_marg START (target N=1 x 410s, early_stop=false, spec=RRTS_SMOKE_AEP_marg:true:true:gpu:false:true) =====
+       DRY: AEP_EARLY_STOP=false AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "RRTS_SMOKE_AEP_marg" "1" "410" "RRTS_SMOKE_AEP_marg:true:true:gpu:false:true"
+[TIME] === EVAL stage-1 per label (school GT=school eval_mode=gt evaluate=true evaluate_volume=false) ===
+       DRY: eval stage-1 RRTS_SMOKE_AEP_abs (target_directory=data/RRTS_SMOKE_AEP_abs gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-1 RRTS_SMOKE_AEP_marg (target_directory=data/RRTS_SMOKE_AEP_marg gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-2 multi_series series_labels=RRTS_SMOKE_AEP_abs,RRTS_SMOKE_AEP_marg eval_mode=gt evaluate=true evaluate_volume=false -> mv multi_series_evaluation -> multi_series_rrtstar_smoke_aep
+
+### DRY-RUN diffs (temp copies vs repo) ###
+[TIME] === CAMPAIGN DONE — summary at <TMPD>/DECISION_SUMMARY_RRTSTAR_SMOKE_AEP.txt ===
