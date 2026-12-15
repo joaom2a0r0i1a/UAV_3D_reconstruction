@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+import os, glob, math, re, sys
+import rosbag
+from path_vel_at95 import DATA, BOX, FRAC, MODE, TOPIC, t95_of, stats
+
+LINE_RE = re.compile(r'computed in ([0-9.]+) ms')
+GLOBAL_TAG = 'Global tree'
+PLANNER_NODE = 'planner_node'
+BAG_RE = re.compile(r'\[FLAG\] Rosbag: (\S+)')
+TOTAL_RE = re.compile(r'total_planning_time_ms=([0-9.]+) iterations=(\d+)')
+NAN = float('nan')
+
+
+def timing_lines(bag_path):
+    with rosbag.Bag(bag_path) as bag:
+        t0 = next(bag.read_messages(topics=[TOPIC]))[1].header.stamp.to_sec()
+        lines = []
+        for _, msg, _ in bag.read_messages(topics=['/rosout']):
+            m = LINE_RE.search(msg.msg)
+            if m and msg.name.endswith(PLANNER_NODE):
+                lines.append((msg.header.stamp.to_sec() - t0, GLOBAL_TAG in msg.msg, float(m.group(1))))
+    return lines
+
+
+def mean(v):
+    return sum(v) / len(v) if v else NAN
+
+
+def fmt(v, p=1):
+    _, m, s = stats([x for x in v if not math.isnan(x)])
+    return f'{m:.{p}f}+/-{s:.{p}f}'
+
+
+if __name__ == '__main__':
+    for L in sys.argv[1:]:
+        ld = os.path.join(DATA, L)
+        runs = sorted(d for d in glob.glob(ld + '/2026*') if os.path.isdir(d))
+        cols = {k: [] for k in ('replans', 'mean', 'local', 'global', 'plan95', 'total', 'planstep')}
+        print('=' * 74)
+        print(f'### {L}   ({FRAC * 100:.0f}% known, GT mode)' if MODE == 'gt' else f'### {L}   ({FRAC * 100:.0f}% of {BOX:.0f} m^3 box)')
+        for r in runs:
+            name = os.path.basename(r)
+            with open(os.path.join(r, 'data_log.txt')) as f:
+                log = f.read()
+            b = BAG_RE.search(log)
+            bag = os.path.join(ld, 'tmp_bags', b.group(1) + '.bag') if b else None
+            if bag is None or not os.path.exists(bag):
+                print(f'  {name}: no bag -> excluded')
+                continue
+            lines = timing_lines(bag)
+            if not lines:
+                print(f'  {name}: no timing lines -> excluded')
+                continue
+            loc = [ms for _, g, ms in lines if not g]
+            glo = [ms for _, g, ms in lines if g]
+            total = sum(ms for _, _, ms in lines) / 1000.0
+            t95 = t95_of(os.path.join(r, 'voxblox_data.csv'))
+            plan95 = NAN if t95 is None else sum(ms for t, _, ms in lines if t <= t95) / 1000.0
+            tot = TOTAL_RE.search(log)
+            planstep = float(tot.group(1)) / 1000.0 if tot else NAN
+            iters = tot.group(2) if tot else 'n/a'
+            t95s = f'{t95/60:6.2f}min' if t95 is not None else ' never'
+            p95s = f'{plan95:6.1f}s' if t95 is not None else ' never'
+            for k, v in (('replans', len(lines)), ('mean', mean(loc + glo)), ('local', mean(loc)), ('global', mean(glo)),
+                         ('plan95', plan95), ('total', total), ('planstep', planstep)):
+                cols[k].append(v)
+            print(f'  {name}: replans={len(lines)} (local {len(loc)}, global {len(glo)})  '
+                  f'mean={mean(loc + glo):.1f}ms (local {mean(loc):.1f}, global {mean(glo):.1f})  '
+                  f't95={t95s}  plan@95={p95s}  total={total:6.1f}s  planStep={planstep:6.1f}s  iterations={iters}')
+        k95 = sum(1 for x in cols['plan95'] if not math.isnan(x))
+        print(f'  -> N={len(cols["replans"])}/{len(runs)}  replans={fmt(cols["replans"])}  mean={fmt(cols["mean"])}ms  '
+              f'local={fmt(cols["local"])}ms  global={fmt(cols["global"])}ms  '
+              f'plan@95={fmt(cols["plan95"])}s ({k95}/{len(cols["replans"])} reached)  '
+              f'total={fmt(cols["total"])}s  planStep={fmt(cols["planstep"])}s')

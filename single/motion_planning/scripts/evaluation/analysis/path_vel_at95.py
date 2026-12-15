@@ -69,46 +69,47 @@ def stats(v):
     return (n, m, math.sqrt(sum((x - m)**2 for x in v) / n))
 
 
-for L in sys.argv[1:]:
-    ld = os.path.join(DATA, L)
-    runs = sorted(d for d in glob.glob(ld + '/2026*') if os.path.isdir(d))
-    bags = sorted(glob.glob(ld + '/tmp_bags/*.bag'))
-    used = set()
-    paths = []
-    vels = []
-    t95s = []
-    print('=' * 74)
-    print(f'### {L}   ({FRAC * 100:.0f}% known, GT mode)' if MODE == 'gt' else f'### {L}   ({FRAC * 100:.0f}% of {BOX:.0f} m^3 box)')
-    for r in runs:
-        t95 = t95_of(os.path.join(r, 'voxblox_data.csv'))
-        if t95 is None:
-            print(f'  {os.path.basename(r)}: never reached {FRAC * 100:.0f}%')
-            continue
-        rt = rdep(os.path.basename(r))
-        best = None
-        bd = 1e18
-        for b in bags:
-            be = bdep(os.path.basename(b))
-            if be is None or b in used:
+if __name__ == '__main__':
+    for L in sys.argv[1:]:
+        ld = os.path.join(DATA, L)
+        runs = sorted(d for d in glob.glob(ld + '/2026*') if os.path.isdir(d))
+        bags = sorted(glob.glob(ld + '/tmp_bags/*.bag'))
+        used = set()
+        paths = []
+        vels = []
+        t95s = []
+        print('=' * 74)
+        print(f'### {L}   ({FRAC * 100:.0f}% known, GT mode)' if MODE == 'gt' else f'### {L}   ({FRAC * 100:.0f}% of {BOX:.0f} m^3 box)')
+        for r in runs:
+            t95 = t95_of(os.path.join(r, 'voxblox_data.csv'))
+            if t95 is None:
+                print(f'  {os.path.basename(r)}: never reached {FRAC * 100:.0f}%')
                 continue
-            d = abs(be - rt)
-            if d < bd:
-                bd = d
-                best = b
-        if best is None or bd > MATCH_S:
-            print(f'  {os.path.basename(r)}: t95={t95/60:.2f}min  NO bag -> excluded')
-            continue
-        used.add(best)
-        ds = ds_until(best, t95)
-        v = ds / t95 if t95 > 0 else 0.0
-        paths.append(ds)
-        vels.append(v)
-        t95s.append(t95 / 60.0)
+            rt = rdep(os.path.basename(r))
+            best = None
+            bd = 1e18
+            for b in bags:
+                be = bdep(os.path.basename(b))
+                if be is None or b in used:
+                    continue
+                d = abs(be - rt)
+                if d < bd:
+                    bd = d
+                    best = b
+            if best is None or bd > MATCH_S:
+                print(f'  {os.path.basename(r)}: t95={t95/60:.2f}min  NO bag -> excluded')
+                continue
+            used.add(best)
+            ds = ds_until(best, t95)
+            v = ds / t95 if t95 > 0 else 0.0
+            paths.append(ds)
+            vels.append(v)
+            t95s.append(t95 / 60.0)
+            print(
+                f'  {os.path.basename(r)}: t95={t95/60:6.2f}min  path@95={ds:7.1f}m  vel@95={v:.3f}m/s')
+        n, pm, ps = stats(paths)
+        _, vm, vs = stats(vels)
+        _, tm, ts = stats(t95s)
         print(
-            f'  {os.path.basename(r)}: t95={t95/60:6.2f}min  path@95={ds:7.1f}m  vel@95={v:.3f}m/s')
-    n, pm, ps = stats(paths)
-    _, vm, vs = stats(vels)
-    _, tm, ts = stats(t95s)
-    print(
-        f'  -> N={n}  t95={tm:.2f}+/-{ts:.2f}min  path@95={pm:.1f}+/-{ps:.1f}m  vel@95={vm:.3f}+/-{vs:.3f}m/s'
-    )
+            f'  -> N={n}  t95={tm:.2f}+/-{ts:.2f}min  path@95={pm:.1f}+/-{ps:.1f}m  vel@95={vm:.3f}+/-{vs:.3f}m/s'
+        )
