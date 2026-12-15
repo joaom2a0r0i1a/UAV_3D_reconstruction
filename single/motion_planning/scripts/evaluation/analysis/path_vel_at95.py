@@ -69,17 +69,25 @@ def stats(v):
     return (n, m, math.sqrt(sum((x - m)**2 for x in v) / n))
 
 
+def label_runs(ld):
+    return sorted(d for d in glob.glob(ld + '/2026*') if os.path.isdir(d))
+
+
+def print_label_header(L):
+    print('=' * 74)
+    print(f'### {L}   ({FRAC * 100:.0f}% known, GT mode)' if MODE == 'gt' else f'### {L}   ({FRAC * 100:.0f}% of {BOX:.0f} m^3 box)')
+
+
 if __name__ == '__main__':
     for L in sys.argv[1:]:
         ld = os.path.join(DATA, L)
-        runs = sorted(d for d in glob.glob(ld + '/2026*') if os.path.isdir(d))
+        runs = label_runs(ld)
         bags = sorted(glob.glob(ld + '/tmp_bags/*.bag'))
         used = set()
         paths = []
         vels = []
         t95s = []
-        print('=' * 74)
-        print(f'### {L}   ({FRAC * 100:.0f}% known, GT mode)' if MODE == 'gt' else f'### {L}   ({FRAC * 100:.0f}% of {BOX:.0f} m^3 box)')
+        print_label_header(L)
         for r in runs:
             t95 = t95_of(os.path.join(r, 'voxblox_data.csv'))
             if t95 is None:

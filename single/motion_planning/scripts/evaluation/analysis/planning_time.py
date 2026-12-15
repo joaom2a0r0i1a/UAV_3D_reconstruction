@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-import os, glob, math, re, sys
+import os, math, re, sys
 import rosbag
-from path_vel_at95 import DATA, BOX, FRAC, MODE, TOPIC, t95_of, stats
+from path_vel_at95 import DATA, TOPIC, t95_of, stats, label_runs, print_label_header
 
 LINE_RE = re.compile(r'computed in ([0-9.]+) ms')
 GLOBAL_TAG = 'Global tree'
-PLANNER_NODE = 'planner_node'
+PLANNER_NODE = '/planner_node'
 BAG_RE = re.compile(r'\[FLAG\] Rosbag: (\S+)')
 TOTAL_RE = re.compile(r'total_planning_time_ms=([0-9.]+) iterations=(\d+)')
 NAN = float('nan')
@@ -34,10 +34,9 @@ def fmt(v, p=1):
 if __name__ == '__main__':
     for L in sys.argv[1:]:
         ld = os.path.join(DATA, L)
-        runs = sorted(d for d in glob.glob(ld + '/2026*') if os.path.isdir(d))
+        runs = label_runs(ld)
         cols = {k: [] for k in ('replans', 'mean', 'local', 'global', 'plan95', 'total', 'planstep')}
-        print('=' * 74)
-        print(f'### {L}   ({FRAC * 100:.0f}% known, GT mode)' if MODE == 'gt' else f'### {L}   ({FRAC * 100:.0f}% of {BOX:.0f} m^3 box)')
+        print_label_header(L)
         for r in runs:
             name = os.path.basename(r)
             with open(os.path.join(r, 'data_log.txt')) as f:
