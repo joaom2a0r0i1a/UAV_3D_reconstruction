@@ -369,6 +369,15 @@ void RH_NBVP::planStep() {
         // Evaluate New Batch
         std::vector<rrt_star::Node*> score_nodes = batch_nodes;
         std::vector<rrt_star::Node*> gain_nodes  = batch_nodes;
+        if (rrt_star_) {
+            score_nodes = collectTreeNodes();
+            rrt_star::sortByDepth(score_nodes);
+            if (marginal_gain) {
+                gain_nodes = score_nodes;
+            }
+            best_score_ = root_ptr->score;
+            best_node = root_ptr;
+        }
 
         auto eval0 = std::chrono::high_resolution_clock::now();
         evaluateGains(gain_nodes);

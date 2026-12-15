@@ -361,6 +361,15 @@ void AEP::localPlannerGPU() {
         // Evaluate New Batch
         std::vector<rrt_star::Node*> score_nodes = batch_nodes;
         std::vector<rrt_star::Node*> gain_nodes  = batch_nodes;
+        if (rrt_star_) {
+            score_nodes = collectTreeNodes();
+            rrt_star::sortByDepth(score_nodes);
+            if (marginal_gain) {
+                gain_nodes = score_nodes;
+            }
+            best_score_ = 0;
+            best_node = nullptr;
+        }
 
         evaluateGains(gain_nodes);
         if (benchmark_mode) {
@@ -400,14 +409,12 @@ void AEP::localPlannerGPU() {
         visualize_path(best_node, ns);
     }
 
-    if (!benchmark_mode) {
-        double tree_ms = std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - tree_t0).count();
-        if (best_node) {
-            ROS_INFO("[AEP]: Chosen node [%.2f, %.2f, %.2f] score=%.3f gain=%.3f | local tree computed in %.1f ms",
-                     best_node->point[0], best_node->point[1], best_node->point[2], best_node->score, best_node->gain, tree_ms);
-        } else {
-            ROS_INFO("[AEP]: No node chosen | local tree computed in %.1f ms", tree_ms);
-        }
+    double tree_ms = std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - tree_t0).count();
+    if (best_node) {
+        ROS_INFO("[AEP]: Chosen node [%.2f, %.2f, %.2f] score=%.3f gain=%.3f | local tree computed in %.1f ms",
+                 best_node->point[0], best_node->point[1], best_node->point[2], best_node->score, best_node->gain, tree_ms);
+    } else {
+        ROS_INFO("[AEP]: No node chosen | local tree computed in %.1f ms", tree_ms);
     }
 
     next_best_node = best_branch[1].get();
