@@ -2,6 +2,7 @@
 #define KINO_RRT_STAR_H
 
 #include <Eigen/Dense>
+#include <chrono>
 #include <random>
 #include <algorithm>
 #include <vector>
@@ -126,9 +127,18 @@ class kino_rrt_star {
 
     void copyBranchTo(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory);
 
+    /// Edge generation statistics since the last reset: wall time spent in the steer functions and the states they created.
+    void resetEdgeStats();
+    double edgeTimeUs() const;
+    long edgeStates() const;
+
   private:
+    void addEdgeStats(std::chrono::steady_clock::time_point start, size_t states);
+
     std::unique_ptr<Tree> kdtree_;
     KDTree_data tree_data_;
+    double edge_time_us_ = 0.0;
+    long edge_states_ = 0;
 };
 
 #endif  // KINO_RRT_STAR_H

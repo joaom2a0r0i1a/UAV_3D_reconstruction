@@ -1,0 +1,18 @@
+### DRY-RUN — editing temp copies in <TMPD>, no launches, no real writes ###
+==========================================================
+[TIME] CAMPAIGN krh_nbvp_smoke.conf: world=school planner=krhnbvp N=1 T=410s voxel=0.2m early_stop=false
+[TIME] conditions: 1  keep=multi_series_smoke_krh_nbvp
+==========================================================
+[TIME] world -> school (grass_plane_school.world, spawn -22 0 0.5 0, uav_radius=1.5, AEP N=50/300, RH_NBVP N=50/300)
+[TIME] planner -> krhnbvp
+[TIME] RH_NBVP optimize_yaw=true N_max=250 N_term=500 step=2.0 fixed_step=false objective=expdecay horizon=1
+[TIME] PREFLIGHT OK, school / krhnbvp
+[TIME] ===== SMOKE_KRH_NBVP START (target N=1 x 410s, early_stop=false, spec=SMOKE_KRH_NBVP:false:true:gpu:false:false) =====
+       DRY: AEP_EARLY_STOP=false AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "SMOKE_KRH_NBVP" "1" "410" "SMOKE_KRH_NBVP:false:true:gpu:false:false"
+[TIME] === EVAL stage-1 per label (school GT=school eval_mode=gt evaluate=true evaluate_volume=false) ===
+       DRY: eval stage-1 SMOKE_KRH_NBVP (target_directory=data/SMOKE_KRH_NBVP gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-2 multi_series series_labels=SMOKE_KRH_NBVP eval_mode=gt evaluate=true evaluate_volume=false -> mv multi_series_evaluation -> multi_series_smoke_krh_nbvp
+
+### DRY-RUN diffs (temp copies vs repo) ###
+[TIME] === CAMPAIGN DONE — summary at <TMPD>/DECISION_SUMMARY_SMOKE_KRH_NBVP.txt ===

@@ -113,6 +113,7 @@ void kino_rrt_star::findNearestKD(const Eigen::Vector3d& point, Trajectory*& nea
 }
 
 void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velocity, double target_heading, Eigen::Vector3d& accel, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory) {
+    const auto edge_start = std::chrono::steady_clock::now();
     double dt = 0.1;
     size_t trajectory_size = fromTrajectory->TrajectoryPoints.size();
     Eigen::Vector3d current_velocity;
@@ -204,9 +205,11 @@ void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velo
     }
     double average_velocity = velocity_sum / num_points;
     newTrajectory->cost1 = std::abs(max_velocity_modulus - average_velocity);
+    addEdgeStats(edge_start, newTrajectory->TrajectoryPoints.size());
 }
 
 void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double max_velocity, Eigen::Vector3d& accel, std::unique_ptr<Trajectory>& newTrajectory) {
+    const auto edge_start = std::chrono::steady_clock::now();
     double dt = 0.1;
     size_t trajectory_size = fromTrajectory->TrajectoryPoints.size();
     Eigen::Vector3d current_velocity;
@@ -255,9 +258,11 @@ void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double m
     }
     double average_velocity = velocity_sum / num_points;
     newTrajectory->cost1 += std::abs(max_velocity_modulus - average_velocity);
+    addEdgeStats(edge_start, newTrajectory->TrajectoryPoints.size());
 }
 
 void kino_rrt_star::steer_trajectory_angular(Trajectory* fromTrajectory, double target_heading, double max_heading_velocity, double max_heading_acceleration, Trajectory* toChangeTrajectory) {
+    const auto edge_start = std::chrono::steady_clock::now();
     double dt = 0.1;
     double current_heading = fromTrajectory->TrajectoryPoints.back()->point[3];
     double current_heading_velocity = 0.0;
@@ -307,6 +312,25 @@ void kino_rrt_star::steer_trajectory_angular(Trajectory* fromTrajectory, double 
         toChangeTrajectory->TrajectoryPoints[i]->point[3] = new_heading;
         current_heading = new_heading;
     }
+    addEdgeStats(edge_start, 0);
+}
+
+void kino_rrt_star::resetEdgeStats() {
+    edge_time_us_ = 0.0;
+    edge_states_ = 0;
+}
+
+double kino_rrt_star::edgeTimeUs() const {
+    return edge_time_us_;
+}
+
+long kino_rrt_star::edgeStates() const {
+    return edge_states_;
+}
+
+void kino_rrt_star::addEdgeStats(std::chrono::steady_clock::time_point start, size_t states) {
+    edge_time_us_ += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+    edge_states_ += static_cast<long>(states);
 }
 
 void kino_rrt_star::copyBranchTo(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory, Trajectory*& nextBestTrajectory) {

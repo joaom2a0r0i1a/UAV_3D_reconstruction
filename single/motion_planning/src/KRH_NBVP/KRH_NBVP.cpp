@@ -90,6 +90,7 @@ KRH_NBVP::KRH_NBVP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     pub_frustum = nh_private_.advertise<visualization_msgs::Marker>("frustum_out", 10);
     pub_voxels = nh_private_.advertise<visualization_msgs::MarkerArray>("unknown_voxels_out", 10);
     pub_initial_reference = nh_private_.advertise<mrs_msgs::ReferenceStamped>("initial_reference_out", 5);
+    pub_sent_trajectory = nh_private_.advertise<mrs_msgs::TrajectoryReference>("sent_trajectory_out", 10);
 
     /* Subscribers */
     mrs_lib::SubscribeHandlerOptions shopts;
@@ -401,6 +402,7 @@ void KRH_NBVP::initialize(mrs_msgs::ReferenceStamped initial_reference) {
 }
 
 void KRH_NBVP::rotate() {
+    const ros::WallTime rotate_t0 = ros::WallTime::now();
     mrs_msgs::ReferenceStamped initial_reference;
     initial_reference.header.frame_id = ns + "/" + frame_id;
     initial_reference.header.stamp = ros::Time::now();
@@ -415,6 +417,7 @@ void KRH_NBVP::rotate() {
         // Max yaw rate is 0.5 rad/s so we wait 0.4*M_PI seconds between points
         ros::Duration(0.4 * M_PI).sleep();
     }
+    rotate_ms_ += (ros::WallTime::now() - rotate_t0).toSec() * 1000.0;
 }
 
 bool KRH_NBVP::callbackStart(std_srvs::Trigger::Request& req, std_srvs::Trigger::Response& res) {
@@ -550,7 +553,16 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
         }
         case STATE_PLANNING: {
             retreating_ = false;
-            planStep();
+            {
+                const ros::WallTime plan_t0 = ros::WallTime::now();
+                rotate_ms_ = 0.0;
+                KinoRRTStar.resetEdgeStats();
+                planStep();
+                const double step_ms = (ros::WallTime::now() - plan_t0).toSec() * 1000.0;
+                const long edge_states = KinoRRTStar.edgeStates();
+                ROS_INFO("[KRH_NBVP]: Replan planning time %.1f ms", step_ms - rotate_ms_);
+                ROS_INFO("[KRH_NBVP]: Edge generation %.3f us per state (%ld states, %.1f ms)", edge_states > 0 ? KinoRRTStar.edgeTimeUs() / edge_states : 0.0, edge_states, KinoRRTStar.edgeTimeUs() / 1000.0);
+            }
             clear_all_voxels();
 
             if (state_ != STATE_PLANNING) {
@@ -653,6 +665,7 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
                     return;
                 }
             }
+            pub_sent_trajectory.publish(srv_trajectory_reference.request.trajectory);
 
             ros::Duration(1).sleep();
 

@@ -177,6 +177,7 @@ class KRH_NBVP {
     int best_trajectory_id_counter_;
     int collision_id_counter_;
     int iteration_;
+    double rotate_ms_ = 0.0;
 
     // Instances
     kino_rrt_star KinoRRTStar;
@@ -190,6 +191,7 @@ class KRH_NBVP {
     ros::Publisher pub_reference;
     ros::Publisher pub_start;
     ros::Publisher pub_initial_reference;
+    ros::Publisher pub_sent_trajectory;
     ros::Publisher pub_frustum;
     ros::Publisher pub_voxels;
 

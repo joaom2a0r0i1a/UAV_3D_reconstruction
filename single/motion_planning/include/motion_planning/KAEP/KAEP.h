@@ -204,6 +204,7 @@ class KAEP {
     int best_trajectory_id_counter_;
     int collision_id_counter_;
     int iteration_;
+    double rotate_ms_ = 0.0;
 
     // Instances
     kino_rrt_star KinoRRTStar;
@@ -219,6 +220,7 @@ class KAEP {
     ros::Publisher pub_reference;
     ros::Publisher pub_node;
     ros::Publisher pub_initial_reference;
+    ros::Publisher pub_sent_trajectory;
     ros::Publisher pub_frustum;
     ros::Publisher pub_voxels;
 
