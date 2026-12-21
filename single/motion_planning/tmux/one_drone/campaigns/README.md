@@ -64,6 +64,7 @@ nothing in the repo.
 | `aep_smoke.conf`, `nbvp_smoke.conf` | one short run, pipeline check |
 | `kaep_smoke.conf` | one short KAEP marginal run, kinodynamic planner and voxblox raycaster check |
 | `krh_nbvp_smoke.conf` | one short KRH-NBVP run, kinodynamic receding-horizon planner check |
+| `school_kaep.conf`, `school_krh_nbvp.conf` | school, 5 KAEP or KRH-NBVP runs at the 30 min limit, the RA-L Table IV school setting (the kinodynamic planners take N_max and N_termination from their yaml, 50 and 300) |
 | `kino_bench.conf` | the tracking bench (`KinoBench`): seeded kinodynamic edge sets flown through the planners' reference path west of the school, for `tracking_metrics.py` |
 | `aep_fused_full.conf`, `aep_split_full.conf` | one full AEP marginal school exploration, fused or ancestor-parallel, benchmark off, to compare planning time |
 | `aep_fused_check.conf`, `aep_split_check.conf` | one short AEP marginal run, fused or ancestor-parallel, each batch checked against the per-node reference (`[bench_batch_check]` in rosout) |
