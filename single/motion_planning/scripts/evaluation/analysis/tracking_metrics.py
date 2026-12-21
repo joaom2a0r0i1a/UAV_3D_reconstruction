@@ -151,13 +151,6 @@ class Run:
         near = [root for when, root in self.roots if abs(when - pub) <= ROOT_MATCH_S]
         return near[0] if near else np.inf
 
-    def active(self, t):
-        k = -1
-        for i, s in enumerate(self.sent):
-            if s[0] <= t:
-                k = i
-        return k
-
     def planned(self, times):
         out = np.full((len(times), 4), np.nan)
         switch_times = np.array([s[0] for s in self.sent])
