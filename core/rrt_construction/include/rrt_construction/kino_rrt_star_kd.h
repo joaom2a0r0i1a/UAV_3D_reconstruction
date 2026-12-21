@@ -3,6 +3,7 @@
 
 #include <Eigen/Dense>
 #include <chrono>
+#include <functional>
 #include <random>
 #include <algorithm>
 #include <vector>
@@ -12,11 +13,19 @@
 
 class kino_rrt_star {
   public:
+    /// State spacing of every edge [s].
+    static constexpr double kDt = 0.1;
+    /// Edge duration when a caller gives none [s] (the RA-L code's 2 s horizon).
+    static constexpr double kDefaultEdgeDuration = 2.0;
+    /// An edge reaches its target heading when its last heading is this close [rad] (max heading rate x kDt).
+    static constexpr double kHeadingTolerance = 0.2;
+
     struct Node {
         Eigen::Vector4d point;
         Eigen::Vector3d velocity;
         Eigen::Vector3d acceleration;
-        Node(const Eigen::Vector4d& p, const Eigen::Vector3d& v, const Eigen::Vector3d& a);
+        double heading_rate;
+        Node(const Eigen::Vector4d& p, const Eigen::Vector3d& v, const Eigen::Vector3d& a, double heading_rate = 0.0);
     };
 
     struct Trajectory {
@@ -29,6 +38,10 @@ class kino_rrt_star {
 
         double cost1;
         double cost2;
+
+        /// The sampled acceleration and the target heading the edge was steered with, for repropagate.
+        Eigen::Vector3d control = Eigen::Vector3d::Zero();
+        double target_heading = 0.0;
 
         Trajectory();
         Trajectory(std::unique_ptr<Node> Node);
@@ -117,11 +130,48 @@ class kino_rrt_star {
 
     void findNearestKD(const Eigen::Vector3d& point, Trajectory*& nearestTrajectory);
 
-    void steer_trajectory(Trajectory* fromTrajectory, double max_velocity, double target_heading, Eigen::Vector3d& accel, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory);
+    /// Returns false when the map holds no distance at the position, else true with the distance in *distance.
+    using DistanceFn = std::function<bool(const Eigen::Vector3d&, double*)>;
 
-    void steer_trajectory_linear(Trajectory* fromTrajectory, double max_velocity, Eigen::Vector3d& accel, std::unique_ptr<Trajectory>& newTrajectory);
+    /// A trajectory as sent to the tracker: point i is planned for t0 + i * dt.
+    struct TimedReference {
+        double t0 = 0.0;
+        double dt = kDt;
+        std::vector<Eigen::Vector4d> points;
+    };
 
+    /// Steers one edge of round(duration / kDt) states from the last state of fromTrajectory with a constant
+    /// acceleration and a heading moving toward target_heading. Speed is limited as a cylinder: the horizontal norm to
+    /// max_velocity and the vertical speed to max_vertical_velocity (max_velocity when negative). The heading rate
+    /// starts at the parent's, stays within max_heading_velocity, changes by at most max_heading_acceleration * kDt per
+    /// state and stops on the target without overshoot. cost1 = |v_max(chord) - mean speed| (RA-L Eq. 4), with
+    /// v_max(chord) = |chord| / minTimeBound(chord).
+    void steer_trajectory(Trajectory* fromTrajectory, double max_velocity, double target_heading, Eigen::Vector3d& accel, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory, double max_vertical_velocity = -1.0, double duration = kDefaultEdgeDuration);
+
+    /// steer_trajectory without the heading: each state faces its direction of motion.
+    void steer_trajectory_linear(Trajectory* fromTrajectory, double max_velocity, Eigen::Vector3d& accel, std::unique_ptr<Trajectory>& newTrajectory, double max_vertical_velocity = -1.0, double duration = kDefaultEdgeDuration);
+
+    /// Re-times the headings of toChangeTrajectory toward target_heading from the last state of fromTrajectory, with
+    /// the heading law of steer_trajectory.
     void steer_trajectory_angular(Trajectory* fromTrajectory, double target_heading, double max_heading_velocity, double max_heading_acceleration, Trajectory* toChangeTrajectory);
+
+    /// True when the last heading of the trajectory is within kHeadingTolerance of target_heading.
+    static bool headingReached(const Trajectory* trajectory, double target_heading);
+
+    /// Shortest time to cover the displacement under the cylinder speed limit: max(|d_xy| / v_h, |d_z| / v_z).
+    static double minTimeBound(const Eigen::Vector3d& displacement, double max_velocity, double max_vertical_velocity);
+
+    /// Steers trajectory's control and target heading again, for as many states, from the last state of newParent.
+    void repropagate(const Trajectory* trajectory, Trajectory* newParent, double max_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory);
+
+    /// True when every state is at least uav_radius from the map. A state with no distance in the map passes when
+    /// optimistic and fails otherwise.
+    static bool isTrajectoryCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic);
+
+    /// The next reference: the points of sent still unflown at now (from the sample at or just before now), then
+    /// newBranch, stamped with the planned time of its first point; when now is past the end of sent, its last point
+    /// then newBranch, stamped now. Headings are unwrapped along the result.
+    static TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch);
 
     void copyBranchTo(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory, Trajectory*& nextBestTrajectory);
 

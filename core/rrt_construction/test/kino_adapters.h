@@ -8,8 +8,9 @@
 #include <memory>
 #include <vector>
 
-/// Adapters between the kino_checks cases and the library. This version calls the library and planner behaviour of
-/// devel 5555ef4 (KAEP.cpp, KRH_NBVP.cpp), so every case is expected to FAIL on it.
+/// Adapters between the kino_checks cases and the library: the fixed model (heading law with the carried rate,
+/// cylinder speed limit and c1, edge duration, re-propagation, per-state collision, reference builder). No planner
+/// forces the last heading of an edge any more.
 namespace kino_adapters {
 
 using Traj = kino_rrt_star::Trajectory;
@@ -23,40 +24,27 @@ struct Limits {
     double heading_accel = 2.0;
 };
 
-/// Returns false when the map holds no distance at the position, else true with the distance in *distance.
-using DistanceFn = std::function<bool(const Eigen::Vector3d&, double*)>;
-
-struct TimedReference {
-    double t0 = 0.0;
-    double dt = 0.1;
-    std::vector<Eigen::Vector4d> points;
-};
+using DistanceFn = kino_rrt_star::DistanceFn;
+using TimedReference = kino_rrt_star::TimedReference;
 
 inline std::unique_ptr<Traj> makeRoot(const Eigen::Vector4d& point, const Eigen::Vector3d& velocity, double heading_rate) {
-    (void)heading_rate;
-    return std::make_unique<Traj>(std::make_unique<Node>(point, velocity, Eigen::Vector3d::Zero()));
+    return std::make_unique<Traj>(std::make_unique<Node>(point, velocity, Eigen::Vector3d::Zero(), heading_rate));
 }
 
 inline double headingRate(const Node& node) {
-    (void)node;
-    return 0.0;
+    return node.heading_rate;
 }
 
 inline std::unique_ptr<Traj> steerEdgeKAEP(kino_rrt_star& lib, Traj* parent, Eigen::Vector3d accel, double target_heading, const Limits& limits, double duration) {
-    (void)duration;
     auto edge = std::make_unique<Traj>();
-    lib.steer_trajectory_linear(parent, limits.v_h, accel, edge);
-    edge->TrajectoryPoints.back()->point[3] = target_heading;
+    lib.steer_trajectory_linear(parent, limits.v_h, accel, edge, limits.v_z, duration);
     lib.steer_trajectory_angular(parent, target_heading, limits.heading_vel, limits.heading_accel, edge.get());
-    edge->TrajectoryPoints.back()->point[3] = target_heading;
     return edge;
 }
 
 inline std::unique_ptr<Traj> steerEdgeKRH(kino_rrt_star& lib, Traj* parent, Eigen::Vector3d accel, double target_heading, const Limits& limits, double duration) {
-    (void)duration;
     auto edge = std::make_unique<Traj>();
-    lib.steer_trajectory(parent, limits.v_h, target_heading, accel, limits.heading_vel, limits.heading_accel, edge);
-    edge->TrajectoryPoints.back()->point[3] = target_heading;
+    lib.steer_trajectory(parent, limits.v_h, target_heading, accel, limits.heading_vel, limits.heading_accel, edge, limits.v_z, duration);
     return edge;
 }
 
@@ -67,38 +55,27 @@ inline std::unique_ptr<Traj> steerEdgeDefaultDuration(kino_rrt_star& lib, Traj* 
 }
 
 inline bool collisionFree(const Traj* edge, const DistanceFn& distance_at, double uav_radius, bool optimistic) {
-    (void)optimistic;
-    double distance = 0.0;
-    if (!distance_at(edge->TrajectoryPoints.back()->point.head<3>(), &distance)) {
-        distance = 0.0;
-    }
-    return distance >= uav_radius;
+    return kino_rrt_star::isTrajectoryCollisionFree(edge, distance_at, uav_radius, optimistic);
 }
 
 inline double minTimeBound(const Eigen::Vector3d& displacement, const Limits& limits) {
-    return displacement.norm() / std::sqrt(2.0 * limits.v_h * limits.v_h);
+    return kino_rrt_star::minTimeBound(displacement, limits.v_h, limits.v_z);
 }
 
 inline std::unique_ptr<Traj> steerEdgeForCost(kino_rrt_star& lib, Traj* parent, Eigen::Vector3d accel, const Limits& limits) {
     auto edge = std::make_unique<Traj>();
-    lib.steer_trajectory_linear(parent, limits.v_h, accel, edge);
+    lib.steer_trajectory_linear(parent, limits.v_h, accel, edge, limits.v_z);
     return edge;
 }
 
 inline std::unique_ptr<Traj> reinsert(kino_rrt_star& lib, const Traj* edge, Traj* new_parent, const Limits& limits) {
-    (void)lib;
-    (void)limits;
-    std::unique_ptr<Traj> copy = edge->clone();
-    copy->parent = new_parent;
-    return copy;
+    std::unique_ptr<Traj> moved;
+    lib.repropagate(edge, new_parent, limits.v_h, limits.v_z, limits.heading_vel, limits.heading_accel, moved);
+    return moved;
 }
 
 inline TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& new_branch) {
-    TimedReference reference;
-    reference.t0 = now;
-    reference.dt = sent.dt;
-    reference.points = new_branch;
-    return reference;
+    return kino_rrt_star::buildReference(sent, now, new_branch);
 }
 
 }
