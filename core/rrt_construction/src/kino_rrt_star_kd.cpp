@@ -191,7 +191,7 @@ void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_hori
         speed_sum += velocity.norm();
         position = new_position;
     }
-    newTrajectory->cost1 = std::abs(std::sqrt(2.0) * max_horizontal_velocity - speed_sum / states);
+    newTrajectory->cost1 = std::abs(referenceSpeed(position - start.point.head<3>(), max_horizontal_velocity, max_vertical_velocity) - speed_sum / states);
     addEdgeStats(edge_start, newTrajectory->TrajectoryPoints.size());
 }
 
@@ -214,7 +214,7 @@ void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double m
         speed_sum += velocity.norm();
         position = new_position;
     }
-    newTrajectory->cost1 = std::abs(std::sqrt(2.0) * max_horizontal_velocity - speed_sum / states);
+    newTrajectory->cost1 = std::abs(referenceSpeed(position - start.point.head<3>(), max_horizontal_velocity, max_vertical_velocity) - speed_sum / states);
     addEdgeStats(edge_start, newTrajectory->TrajectoryPoints.size());
 }
 

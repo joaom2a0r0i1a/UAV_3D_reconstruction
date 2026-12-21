@@ -55,7 +55,7 @@ class KAEP {
     double getMapDistance(const Eigen::Vector3d& position) const;
     bool isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const;
     void publishStatus(const std::string& mode);
-    void evaluateGainsGPU(const std::vector<kino_rrt_star::Trajectory*>& trajectories);
+    void scoreReachedHeading(kino_rrt_star::Trajectory* trajectory, double target_heading);
     void GetTransformation();
 
     void planStep();
@@ -63,7 +63,7 @@ class KAEP {
     void globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, kino_rrt_star::Trajectory*& best_global_trajectory);
 
     void getGlobalFrontiers(std::vector<Eigen::Vector3d>& GlobalFrontiers);
-    bool nearGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, const kino_rrt_star::Trajectory* trajectory);
+    bool getGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, kino_rrt_star::Trajectory* trajectory);
     void getBestGlobalTrajectory(const std::vector<kino_rrt_star::Trajectory*>& global_goals, kino_rrt_star::Trajectory*& best_global_trajectory);
 
     void cacheNode(kino_rrt_star::Trajectory* trajectory);
