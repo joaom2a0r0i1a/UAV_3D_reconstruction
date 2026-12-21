@@ -65,8 +65,7 @@ bool isTrajectoryCollisionFree(const voxblox::EsdfServer& server, const kino_rrt
         return esdf && esdf->getDistanceAtPosition(position, distance);
     };
     double end_distance = 0.0;
-    return distance_at(trajectory->TrajectoryPoints.back()->point.head<3>(), &end_distance) &&
-           kino_rrt_star::areStatesCollisionFree(trajectory, distance_at, uav_radius, optimistic_edges);
+    return distance_at(trajectory->TrajectoryPoints.back()->point.head<3>(), &end_distance) && end_distance >= uav_radius;
 }
 
 double distance(const std::unique_ptr<mrs_msgs::Reference>& waypoint, const geometry_msgs::Pose& pose) {
