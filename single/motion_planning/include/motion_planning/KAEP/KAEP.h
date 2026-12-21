@@ -173,8 +173,6 @@ class KAEP {
     double edge_duration_;
     bool optimistic_edges_ = true;
     int optimistic_iterations_;
-    double replan_time_left_;
-    double global_replan_time_left_;
 
     // Recovery
     bool recovery_enabled_ = true;

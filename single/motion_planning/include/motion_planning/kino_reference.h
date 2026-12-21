@@ -26,15 +26,14 @@ bool send(mrs_lib::ServiceClientHandler<mrs_msgs::TrajectoryReferenceSrv>& clien
 
 // external(mrs_uav_trackers): the MPC repeats a trajectory's last point over its horizon and brakes toward it.
 constexpr double kTailMaxSec = 5.0;
-constexpr double kMinTailSec = 2.0;
+// external(mrs_uav_trackers): the MPC starts braking up to this long before a held reference end (worst measured onset).
+constexpr double kReplanLeadSec = 1.84;
 
 
 std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safeTail(const std::vector<const kino_rrt_star::Trajectory*>& tail, const kino_rrt_star::DistanceFn& distance_at, double uav_radius, bool optimistic);
 
 double timeLeft(const mrs_msgs::TrackerStatus& status, double dt);
 
-constexpr double kMinSpliceLeadSec = 0.2;
-constexpr double kOverrunGrowth = 1.25;
 constexpr double kStoppedSpeedMps = 0.1;
 
 struct TailEnd {

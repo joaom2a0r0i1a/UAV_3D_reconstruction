@@ -136,7 +136,7 @@ double Timeline::timeToRoot(double now) const {
 
 bool Timeline::due(double now, double lead) const {
     const double time_to_end = sent_.t0 + (static_cast<int>(sent_.points.size()) - 1) * sent_.dt - now;
-    return timeToRoot(now) <= lead || time_to_end <= lead + kMinTailSec;
+    return timeToRoot(now) <= lead || time_to_end <= lead;
 }
 
 kino_rrt_star::Node Timeline::advanceRoot(double now, double lead) {
