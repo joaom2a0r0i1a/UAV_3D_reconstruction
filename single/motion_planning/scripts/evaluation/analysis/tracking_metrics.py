@@ -321,7 +321,7 @@ def section_errors(run):
     st = run.state
     sel = (st[:, 0] >= run.t_begin) & (st[:, 0] <= run.t_end)
     in_run = int(sel.sum())
-    sel[sel] = run.tracking(st[sel, 0]) & ~near_join(plan_joins(run), st[sel, 0])
+    sel[sel] = run.tracking(st[sel, 0])
     t = st[sel, 0]
     if len(t) < 3:
         return []
@@ -337,13 +337,14 @@ def section_errors(run):
     yaw = {'planned-commanded': np.abs(wrap(plan[:, 3] - cmd[:, 6])),
            'commanded-flown': np.abs(wrap(cmd[:, 6] - st[sel, 7])),
            'planned-flown': np.abs(wrap(plan[:, 3] - st[sel, 7]))}
-    tilt = {'planned-commanded': np.degrees(np.abs(tilt_p - tilt_c)),
+    smooth = ~near_join(plan_joins(run), t)
+    tilt = {'planned-commanded': np.degrees(np.abs(tilt_p - tilt_c))[smooth],
             'commanded-flown': np.degrees(np.abs(tilt_c - tilt_f)),
-            'planned-flown': np.degrees(np.abs(tilt_p - tilt_f))}
+            'planned-flown': np.degrees(np.abs(tilt_p - tilt_f))[smooth]}
     lines = ['| pair | position RMSE / p95 | yaw RMSE / p95 | tilt RMSE / p95 |', '|---|---|---|---|']
     for k in pos:
         lines.append('| %s | %s | %s | %s |' % (k, fmt(rmse_p95(pos[k]), 'm'), fmt(rmse_p95(yaw[k]), 'rad'), fmt(rmse_p95(tilt[k]), 'deg')))
-    lines.append('%d of %d flown samples from %.1f s to %.1f s: while a sent trajectory is active up to its last planned point and not within %d samples of a plan join (section 3)' % (len(t), in_run, t[0] - run.t_begin, t[-1] - run.t_begin, LIMIT_STENCIL_SAMPLES))
+    lines.append('%d of %d flown samples from %.1f s to %.1f s, while a sent trajectory is active up to its last planned point; planned tilt (a second difference of the plan) leaves out %d more within %.1f s of a plan join' % (len(t), in_run, t[0] - run.t_begin, t[-1] - run.t_begin, int((~smooth).sum()), LIMIT_STENCIL_SAMPLES * PLAN_SAMPLE_S))
     return lines
 
 
@@ -380,7 +381,7 @@ def section_limits(run):
     for k, x in values.items():
         x = x[joined]
         lines.append('| %s | %.1f | %.2f %% | %.3f |' % (k, LIMITS[k], 100.0 * np.mean(x > LIMITS[k] + LIMIT_EPS), float(np.max(x))))
-    lines.append('%d planned states at %.1f s (%d left out within %d samples of %d plan joins, sends that start more than %.2f m from the plan before them, largest jump %.2f m: a goto or retreat start or a skipped part of the plan, not a planned state); thrust is read as the vertical acceleration (MRS vertical limit), body rate as |jerk across the thrust axis| / |thrust|' % (int(joined.sum()), dt, int((~joined).sum()), LIMIT_STENCIL_SAMPLES, len(joins), A_JUMP_M, max([j for _, j in joins], default=0.0)))
+    lines.append('%d planned states at %.1f s (%d left out within %.1f s of a plan join; plan joins, sends that start more than %.2f m from the plan before them: %d, largest jump %.2f m; a goto or retreat start or a skipped part of the plan, not a planned state); thrust is read as the vertical acceleration (MRS vertical limit), body rate as |jerk across the thrust axis| / |thrust|' % (int(joined.sum()), dt, int((~joined).sum()), LIMIT_STENCIL_SAMPLES * dt, A_JUMP_M, len(joins), max([jump for _, jump in joins], default=0.0)))
     return lines
 
 
