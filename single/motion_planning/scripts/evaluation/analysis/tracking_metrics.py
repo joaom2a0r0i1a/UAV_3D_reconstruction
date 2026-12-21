@@ -69,6 +69,7 @@ LIMITS = {
     'heading_accel': 2.0,
 }
 LIMIT_EPS = 1e-6
+LIMIT_STENCIL_SAMPLES = 3
 UAV_RADIUS_M = 1.5
 PLANNER_NODE = '/planner_node'
 BAG_RE = re.compile(r'\[FLAG\] Rosbag: (\S+)')
@@ -198,6 +199,12 @@ class Run:
             out[sel, 3] = wrap(np.interp(f, np.arange(len(pts)), heading))
         return out
 
+    def tracking(self, times):
+        switch_times = np.array([s[0] for s in self.sent])
+        ks = np.searchsorted(switch_times, times, side='right') - 1
+        ends = np.array([s[1] + s[2] * (len(s[3]) - 1) for s in self.sent])
+        return (ks >= 0) & (times <= ends[np.maximum(ks, 0)])
+
     def commanded(self, times):
         c = self.cmd
         out = np.empty((len(times), 7))
@@ -295,6 +302,7 @@ def tilt_from_accel(a):
 def section_errors(run):
     st = run.state
     sel = (st[:, 0] >= run.t_begin) & (st[:, 0] <= run.t_end)
+    sel[sel] = run.tracking(st[sel, 0])
     t = st[sel, 0]
     if len(t) < 3:
         return []
@@ -316,7 +324,7 @@ def section_errors(run):
     lines = ['| pair | position RMSE / p95 | yaw RMSE / p95 | tilt RMSE / p95 |', '|---|---|---|---|']
     for k in pos:
         lines.append('| %s | %s | %s | %s |' % (k, fmt(rmse_p95(pos[k]), 'm'), fmt(rmse_p95(yaw[k]), 'rad'), fmt(rmse_p95(tilt[k]), 'deg')))
-    lines.append('%d flown samples from %.1f s to %.1f s' % (len(t), t[0] - run.t_begin, t[-1] - run.t_begin))
+    lines.append('%d flown samples from %.1f s to %.1f s, while a sent trajectory is active up to its last planned point (not during gotos, rotations or a held end)' % (len(t), t[0] - run.t_begin, t[-1] - run.t_begin))
     return lines
 
 
@@ -326,6 +334,13 @@ def section_limits(run):
         return []
     p = run.planned(t)
     dt = PLAN_SAMPLE_S
+    joined = np.ones(len(t), dtype=bool)
+    for k in range(1, len(run.sent)):
+        s = run.sent[k][0]
+        before = run.planned(np.array([s - 1e-6]))[0, :3]
+        after = run.planned(np.array([s]))[0, :3]
+        if np.linalg.norm(after - before) > A_JUMP_M:
+            joined[np.abs(t - s) <= LIMIT_STENCIL_SAMPLES * dt] = False
     v = np.gradient(p[:, :3], dt, axis=0)
     a = np.gradient(v, dt, axis=0)
     j = np.gradient(a, dt, axis=0)
@@ -349,8 +364,9 @@ def section_limits(run):
     }
     lines = ['| quantity | limit | share of planned states over | max |', '|---|---|---|---|']
     for k, x in values.items():
+        x = x[joined]
         lines.append('| %s | %.1f | %.2f %% | %.3f |' % (k, LIMITS[k], 100.0 * np.mean(x > LIMITS[k] + LIMIT_EPS), float(np.max(x))))
-    lines.append('%d planned states at %.1f s; thrust is read as the vertical acceleration (MRS vertical limit), body rate as |jerk across the thrust axis| / |thrust|' % (len(t), dt))
+    lines.append('%d planned states at %.1f s (%d left out within %d samples of a send that starts more than %.2f m from the plan before it: a goto, rotation or retreat, not a planned state); thrust is read as the vertical acceleration (MRS vertical limit), body rate as |jerk across the thrust axis| / |thrust|' % (int(joined.sum()), dt, int((~joined).sum()), LIMIT_STENCIL_SAMPLES, A_JUMP_M))
     return lines
 
 
