@@ -299,7 +299,7 @@ void KAEP::localPlanner() {
     const bool moving_root = !reset_velocity && root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
     while (j < N_max || best_score_ <= g_zero) {
         uav_state_queue_.callAvailable(ros::WallDuration(0.0));
-        const bool no_edge = j == 1 && (ros::WallTime::now() - plan_start_).toSec() > planner_helpers::kNoEdgeRebuildSec;
+        const bool no_edge = j == 1 && timeline_.timeToRoot(ros::Time::now().toSec()) <= 0.0;
         if (moving_root && (no_edge || timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm()))) {
             ROS_WARN("[KAEP]: %s after %.1fs (tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", (ros::WallTime::now() - plan_start_).toSec(), j, root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, root_ptr->TrajectoryPoints.back()->point.head<3>()));
             reset_velocity = true;
@@ -530,7 +530,7 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
     const bool moving_root = !reset_velocity && global_root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
     while (m < N_min_nodes || all_global_goals.size() <= 0) {
         uav_state_queue_.callAvailable(ros::WallDuration(0.0));
-        const bool no_edge = m == 0 && (ros::WallTime::now() - gplan_start_).toSec() > planner_helpers::kNoEdgeRebuildSec;
+        const bool no_edge = m == 0 && timeline_.timeToRoot(ros::Time::now().toSec()) <= 0.0;
         if (moving_root && (no_edge || timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm()))) {
             ROS_WARN("[KAEP]: %s after %.1fs (global tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the global tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", (ros::WallTime::now() - gplan_start_).toSec(), m, global_root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, global_root_ptr->TrajectoryPoints.back()->point.head<3>()));
             reset_velocity = true;
