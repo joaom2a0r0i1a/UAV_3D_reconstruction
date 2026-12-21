@@ -58,7 +58,8 @@ class KinoBench {
 
     std::string ns_;
     std::string frame_id_;
-    double max_velocity_;
+    double max_horizontal_velocity_;
+    double max_vertical_velocity_;
     double max_accel_;
     double max_heading_velocity_;
     double max_heading_accel_;

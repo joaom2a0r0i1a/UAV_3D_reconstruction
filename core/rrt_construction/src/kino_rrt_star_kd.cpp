@@ -16,17 +16,17 @@ int stateCount(double duration) {
     return std::max(1, static_cast<int>(std::lround(duration / kino_rrt_star::kDt)));
 }
 
-void clipVelocity(Eigen::Vector3d& velocity, Eigen::Vector3d& accel, double v_h, double v_z) {
-    if (velocity.head(2).norm() > v_h) {
-        velocity.head(2) = velocity.head(2).normalized() * v_h;
+void clipVelocity(Eigen::Vector3d& velocity, Eigen::Vector3d& accel, double max_horizontal_velocity, double max_vertical_velocity) {
+    if (velocity.head(2).norm() > max_horizontal_velocity) {
+        velocity.head(2) = velocity.head(2).normalized() * max_horizontal_velocity;
         accel[0] = 0;
         accel[1] = 0;
     }
-    if (velocity[2] > v_z) {
-        velocity[2] = v_z;
+    if (velocity[2] > max_vertical_velocity) {
+        velocity[2] = max_vertical_velocity;
         accel[2] = 0;
-    } else if (velocity[2] < -v_z) {
-        velocity[2] = -v_z;
+    } else if (velocity[2] < -max_vertical_velocity) {
+        velocity[2] = -max_vertical_velocity;
         accel[2] = 0;
     }
 }
@@ -51,9 +51,9 @@ void headingStep(double& heading, double& rate, double target, double max_rate, 
     heading = wrapAngle(heading + rate * dt);
 }
 
-double referenceSpeed(const Eigen::Vector3d& chord, double v_h, double v_z) {
-    const double t_min = kino_rrt_star::minTimeBound(chord, v_h, v_z);
-    return t_min > 0.0 ? chord.norm() / t_min : v_h;
+double referenceSpeed(const Eigen::Vector3d& chord, double max_horizontal_velocity, double max_vertical_velocity) {
+    const double t_min = kino_rrt_star::minTimeBound(chord, max_horizontal_velocity, max_vertical_velocity);
+    return t_min > 0.0 ? chord.norm() / t_min : max_horizontal_velocity;
 }
 
 }
@@ -79,7 +79,6 @@ std::unique_ptr<kino_rrt_star::Trajectory> kino_rrt_star::Trajectory::clone() co
     copy->score = score;
     copy->cost1 = cost1;
     copy->cost2 = cost2;
-    copy->control = control;
     copy->target_heading = target_heading;
     for (const auto& node : TrajectoryPoints) {
         copy->TrajectoryPoints.push_back(std::make_unique<Node>(*node));
@@ -170,9 +169,8 @@ void kino_rrt_star::findNearestKD(const Eigen::Vector3d& point, Trajectory*& nea
     nearestTrajectory = tree_data_.data[index].get();
 }
 
-void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velocity, double target_heading, Eigen::Vector3d& accel, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory, double max_vertical_velocity, double duration) {
+void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_horizontal_velocity, double max_vertical_velocity, double target_heading, Eigen::Vector3d& accel, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory, double duration) {
     const auto edge_start = std::chrono::steady_clock::now();
-    const double v_z = max_vertical_velocity < 0.0 ? max_velocity : max_vertical_velocity;
     const Node& start = *fromTrajectory->TrajectoryPoints.back();
     Eigen::Vector3d position = start.point.head<3>();
     Eigen::Vector3d velocity = start.velocity;
@@ -182,10 +180,9 @@ void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velo
     const int states = stateCount(duration);
 
     newTrajectory->parent = fromTrajectory;
-    newTrajectory->control = accel;
     newTrajectory->target_heading = target_heading;
     for (int i = 0; i < states; ++i) {
-        clipVelocity(velocity, accel, max_velocity, v_z);
+        clipVelocity(velocity, accel, max_horizontal_velocity, max_vertical_velocity);
         const Eigen::Vector3d new_position = position + velocity * kDt + 0.5 * accel * kDt * kDt;
         headingStep(heading, heading_rate, target_heading, max_heading_velocity, max_heading_acceleration);
         velocity += accel * kDt;
@@ -194,13 +191,12 @@ void kino_rrt_star::steer_trajectory(Trajectory* fromTrajectory, double max_velo
         speed_sum += velocity.norm();
         position = new_position;
     }
-    newTrajectory->cost1 = std::abs(referenceSpeed(position - start.point.head<3>(), max_velocity, v_z) - speed_sum / states);
+    newTrajectory->cost1 = std::abs(referenceSpeed(position - start.point.head<3>(), max_horizontal_velocity, max_vertical_velocity) - speed_sum / states);
     addEdgeStats(edge_start, newTrajectory->TrajectoryPoints.size());
 }
 
-void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double max_velocity, Eigen::Vector3d& accel, std::unique_ptr<Trajectory>& newTrajectory, double max_vertical_velocity, double duration) {
+void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double max_horizontal_velocity, double max_vertical_velocity, Eigen::Vector3d& accel, std::unique_ptr<Trajectory>& newTrajectory, double duration) {
     const auto edge_start = std::chrono::steady_clock::now();
-    const double v_z = max_vertical_velocity < 0.0 ? max_velocity : max_vertical_velocity;
     const Node& start = *fromTrajectory->TrajectoryPoints.back();
     Eigen::Vector3d position = start.point.head<3>();
     Eigen::Vector3d velocity = start.velocity;
@@ -208,9 +204,8 @@ void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double m
     const int states = stateCount(duration);
 
     newTrajectory->parent = fromTrajectory;
-    newTrajectory->control = accel;
     for (int i = 0; i < states; ++i) {
-        clipVelocity(velocity, accel, max_velocity, v_z);
+        clipVelocity(velocity, accel, max_horizontal_velocity, max_vertical_velocity);
         const Eigen::Vector3d new_position = position + velocity * kDt + 0.5 * accel * kDt * kDt;
         const double heading = std::atan2(new_position.y() - position.y(), new_position.x() - position.x());
         velocity += accel * kDt;
@@ -219,7 +214,7 @@ void kino_rrt_star::steer_trajectory_linear(Trajectory* fromTrajectory, double m
         speed_sum += velocity.norm();
         position = new_position;
     }
-    newTrajectory->cost1 = std::abs(referenceSpeed(position - start.point.head<3>(), max_velocity, v_z) - speed_sum / states);
+    newTrajectory->cost1 = std::abs(referenceSpeed(position - start.point.head<3>(), max_horizontal_velocity, max_vertical_velocity) - speed_sum / states);
     addEdgeStats(edge_start, newTrajectory->TrajectoryPoints.size());
 }
 
@@ -241,17 +236,17 @@ bool kino_rrt_star::headingReached(const Trajectory* trajectory, double target_h
     return std::abs(wrapAngle(trajectory->TrajectoryPoints.back()->point[3] - target_heading)) <= kHeadingTolerance;
 }
 
-double kino_rrt_star::minTimeBound(const Eigen::Vector3d& displacement, double max_velocity, double max_vertical_velocity) {
-    return std::max(displacement.head<2>().norm() / max_velocity, std::abs(displacement.z()) / max_vertical_velocity);
+double kino_rrt_star::minTimeBound(const Eigen::Vector3d& displacement, double max_horizontal_velocity, double max_vertical_velocity) {
+    return std::max(displacement.head<2>().norm() / max_horizontal_velocity, std::abs(displacement.z()) / max_vertical_velocity);
 }
 
-void kino_rrt_star::repropagate(const Trajectory* trajectory, Trajectory* newParent, double max_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory) {
-    Eigen::Vector3d control = trajectory->control;
+void kino_rrt_star::repropagate(const Trajectory* trajectory, Trajectory* newParent, double max_horizontal_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory) {
+    Eigen::Vector3d accel = trajectory->TrajectoryPoints.front()->acceleration;
     newTrajectory = std::make_unique<Trajectory>();
-    steer_trajectory(newParent, max_velocity, trajectory->target_heading, control, max_heading_velocity, max_heading_acceleration, newTrajectory, max_vertical_velocity, trajectory->TrajectoryPoints.size() * kDt);
+    steer_trajectory(newParent, max_horizontal_velocity, max_vertical_velocity, trajectory->target_heading, accel, max_heading_velocity, max_heading_acceleration, newTrajectory, trajectory->TrajectoryPoints.size() * kDt);
 }
 
-bool kino_rrt_star::isTrajectoryCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic) {
+bool kino_rrt_star::areStatesCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic) {
     double band_distance = 0.0;
     bool escaping = trajectory->parent && distance_at(trajectory->parent->TrajectoryPoints.back()->point.head<3>(), &band_distance) && band_distance < uav_radius;
     for (const auto& node : trajectory->TrajectoryPoints) {

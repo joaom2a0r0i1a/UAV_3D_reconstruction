@@ -22,7 +22,8 @@ KinoBench::KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
     param_loader.loadParam("uav_namespace", ns_);
     param_loader.loadParam("frame_id", frame_id_);
     param_loader.loadParam("timer_main/rate", timer_main_rate_);
-    param_loader.loadParam("uav_parameters/max_vel", max_velocity_);
+    param_loader.loadParam("uav_parameters/max_horizontal_vel", max_horizontal_velocity_);
+    param_loader.loadParam("uav_parameters/max_vertical_vel", max_vertical_velocity_);
     param_loader.loadParam("uav_parameters/max_accel", max_accel_);
     param_loader.loadParam("uav_parameters/max_heading_vel", max_heading_velocity_);
     param_loader.loadParam("uav_parameters/max_heading_accel", max_heading_accel_);
@@ -135,7 +136,7 @@ std::unique_ptr<kino_rrt_star::Trajectory> KinoBench::steerEdge(kino_rrt_star::T
     auto brake_edge = [&]() {
         Eigen::Vector3d brake = -0.5 * start.velocity;
         auto edge = std::make_unique<kino_rrt_star::Trajectory>();
-        lib_.steer_trajectory(root, max_velocity_, start.point[3], brake, max_heading_velocity_, max_heading_accel_, edge);
+        lib_.steer_trajectory(root, max_horizontal_velocity_, max_vertical_velocity_, start.point[3], brake, max_heading_velocity_, max_heading_accel_, edge);
         return edge;
     };
     if (command.brake) {
@@ -149,7 +150,7 @@ std::unique_ptr<kino_rrt_star::Trajectory> KinoBench::steerEdge(kino_rrt_star::T
             target = heading(gen_);
         }
         auto edge = std::make_unique<kino_rrt_star::Trajectory>();
-        lib_.steer_trajectory(root, max_velocity_, target, accel, max_heading_velocity_, max_heading_accel_, edge);
+        lib_.steer_trajectory(root, max_horizontal_velocity_, max_vertical_velocity_, target, accel, max_heading_velocity_, max_heading_accel_, edge);
         if (insideBox(*edge)) {
             return edge;
         }

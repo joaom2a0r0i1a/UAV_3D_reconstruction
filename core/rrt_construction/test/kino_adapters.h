@@ -14,8 +14,8 @@ using Traj = kino_rrt_star::Trajectory;
 using Node = kino_rrt_star::Node;
 
 struct Limits {
-    double v_h = 1.0;
-    double v_z = 1.0;
+    double max_horizontal_velocity = 1.0;
+    double max_vertical_velocity = 1.0;
     double a_max = 1.0;
     double heading_vel = 2.0;
     double heading_accel = 2.0;
@@ -34,40 +34,40 @@ inline double headingRate(const Node& node) {
 
 inline std::unique_ptr<Traj> steerEdgeKAEP(kino_rrt_star& lib, Traj* parent, Eigen::Vector3d accel, double target_heading, const Limits& limits, double duration) {
     auto edge = std::make_unique<Traj>();
-    lib.steer_trajectory_linear(parent, limits.v_h, accel, edge, limits.v_z, duration);
+    lib.steer_trajectory_linear(parent, limits.max_horizontal_velocity, limits.max_vertical_velocity, accel, edge, duration);
     lib.steer_trajectory_angular(parent, target_heading, limits.heading_vel, limits.heading_accel, edge.get());
     return edge;
 }
 
 inline std::unique_ptr<Traj> steerEdgeKRH(kino_rrt_star& lib, Traj* parent, Eigen::Vector3d accel, double target_heading, const Limits& limits, double duration) {
     auto edge = std::make_unique<Traj>();
-    lib.steer_trajectory(parent, limits.v_h, target_heading, accel, limits.heading_vel, limits.heading_accel, edge, limits.v_z, duration);
+    lib.steer_trajectory(parent, limits.max_horizontal_velocity, limits.max_vertical_velocity, target_heading, accel, limits.heading_vel, limits.heading_accel, edge, duration);
     return edge;
 }
 
 inline std::unique_ptr<Traj> steerEdgeDefaultDuration(kino_rrt_star& lib, Traj* parent, Eigen::Vector3d accel, const Limits& limits) {
     auto edge = std::make_unique<Traj>();
-    lib.steer_trajectory_linear(parent, limits.v_h, accel, edge);
+    lib.steer_trajectory_linear(parent, limits.max_horizontal_velocity, limits.max_vertical_velocity, accel, edge);
     return edge;
 }
 
 inline bool collisionFree(const Traj* edge, const DistanceFn& distance_at, double uav_radius, bool optimistic) {
-    return kino_rrt_star::isTrajectoryCollisionFree(edge, distance_at, uav_radius, optimistic);
+    return kino_rrt_star::areStatesCollisionFree(edge, distance_at, uav_radius, optimistic);
 }
 
 inline double minTimeBound(const Eigen::Vector3d& displacement, const Limits& limits) {
-    return kino_rrt_star::minTimeBound(displacement, limits.v_h, limits.v_z);
+    return kino_rrt_star::minTimeBound(displacement, limits.max_horizontal_velocity, limits.max_vertical_velocity);
 }
 
 inline std::unique_ptr<Traj> steerEdgeForCost(kino_rrt_star& lib, Traj* parent, Eigen::Vector3d accel, const Limits& limits) {
     auto edge = std::make_unique<Traj>();
-    lib.steer_trajectory_linear(parent, limits.v_h, accel, edge, limits.v_z);
+    lib.steer_trajectory_linear(parent, limits.max_horizontal_velocity, limits.max_vertical_velocity, accel, edge);
     return edge;
 }
 
 inline std::unique_ptr<Traj> reinsert(kino_rrt_star& lib, const Traj* edge, Traj* new_parent, const Limits& limits) {
     std::unique_ptr<Traj> moved;
-    lib.repropagate(edge, new_parent, limits.v_h, limits.v_z, limits.heading_vel, limits.heading_accel, moved);
+    lib.repropagate(edge, new_parent, limits.max_horizontal_velocity, limits.max_vertical_velocity, limits.heading_vel, limits.heading_accel, moved);
     return moved;
 }
 

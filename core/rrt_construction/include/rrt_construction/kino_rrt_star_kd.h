@@ -36,7 +36,6 @@ class kino_rrt_star {
         double cost1;
         double cost2;
 
-        Eigen::Vector3d control = Eigen::Vector3d::Zero();
         double target_heading = 0.0;
 
         Trajectory();
@@ -135,21 +134,21 @@ class kino_rrt_star {
         std::vector<Eigen::Vector4d> points;
     };
 
-    /// max_vertical_velocity < 0 means max_velocity; cost1 is RA-L Eq. 4 with v_max = |chord| / minTimeBound(chord).
-    void steer_trajectory(Trajectory* fromTrajectory, double max_velocity, double target_heading, Eigen::Vector3d& accel, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory, double max_vertical_velocity = -1.0, double duration = kDefaultEdgeDuration);
+    /// cost1 is RA-L Eq. 4 with v_max = |chord| / minTimeBound(chord).
+    void steer_trajectory(Trajectory* fromTrajectory, double max_horizontal_velocity, double max_vertical_velocity, double target_heading, Eigen::Vector3d& accel, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory, double duration = kDefaultEdgeDuration);
 
-    void steer_trajectory_linear(Trajectory* fromTrajectory, double max_velocity, Eigen::Vector3d& accel, std::unique_ptr<Trajectory>& newTrajectory, double max_vertical_velocity = -1.0, double duration = kDefaultEdgeDuration);
+    void steer_trajectory_linear(Trajectory* fromTrajectory, double max_horizontal_velocity, double max_vertical_velocity, Eigen::Vector3d& accel, std::unique_ptr<Trajectory>& newTrajectory, double duration = kDefaultEdgeDuration);
 
     void steer_trajectory_angular(Trajectory* fromTrajectory, double target_heading, double max_heading_velocity, double max_heading_acceleration, Trajectory* toChangeTrajectory);
 
     static bool headingReached(const Trajectory* trajectory, double target_heading);
 
-    static double minTimeBound(const Eigen::Vector3d& displacement, double max_velocity, double max_vertical_velocity);
+    static double minTimeBound(const Eigen::Vector3d& displacement, double max_horizontal_velocity, double max_vertical_velocity);
 
-    void repropagate(const Trajectory* trajectory, Trajectory* newParent, double max_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory);
+    void repropagate(const Trajectory* trajectory, Trajectory* newParent, double max_horizontal_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory);
 
     /// An edge starting inside uav_radius passes while its distance does not decrease; unknown states pass only when optimistic.
-    static bool isTrajectoryCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic);
+    static bool areStatesCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic);
 
     /// Unflown points of sent up to spliceIndex (the last point when negative), then newBranch.
     static TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch, int spliceIndex = -1);

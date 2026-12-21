@@ -231,12 +231,12 @@ void caseK5() {
         double worst_bound = 0.0;
         for (int i = 0; i < 1000; ++i) {
             const Eigen::Vector3d d(u(gen), u(gen), u(gen));
-            const double expected = std::max(d.head<2>().norm() / limits.v_h, std::abs(d.z()) / limits.v_z);
+            const double expected = std::max(d.head<2>().norm() / limits.max_horizontal_velocity, std::abs(d.z()) / limits.max_vertical_velocity);
             worst_bound = std::max(worst_bound, std::abs(ka::minTimeBound(d, limits) - expected));
         }
         double worst_cost = 0.0;
         for (int i = 0; i < 1000; ++i) {
-            const Eigen::Vector3d v0 = sampleVelocity(gen, std::min(limits.v_h, limits.v_z));
+            const Eigen::Vector3d v0 = sampleVelocity(gen, std::min(limits.max_horizontal_velocity, limits.max_vertical_velocity));
             auto root = ka::makeRoot(Eigen::Vector4d(0, 0, 2, 0), v0, 0.0);
             auto edge = ka::steerEdgeForCost(lib, root.get(), sampleAccel(gen, limits.a_max), limits);
             const Eigen::Vector3d chord = edge->TrajectoryPoints.back()->point.head<3>() - root->TrajectoryPoints.back()->point.head<3>();
@@ -248,14 +248,14 @@ void caseK5() {
                 speed_sum += node->velocity.norm();
             }
             const double mean_speed = speed_sum / edge->TrajectoryPoints.size();
-            const double t_min = std::max(chord.head<2>().norm() / limits.v_h, std::abs(chord.z()) / limits.v_z);
+            const double t_min = std::max(chord.head<2>().norm() / limits.max_horizontal_velocity, std::abs(chord.z()) / limits.max_vertical_velocity);
             const double expected = std::abs(chord.norm() / t_min - mean_speed);
             worst_cost = std::max(worst_cost, std::abs(edge->cost1 - expected));
         }
         const bool ok = worst_bound <= kEps && worst_cost <= kEps;
         pass = pass && ok;
         char buf[200];
-        std::snprintf(buf, sizeof(buf), "v_h %.1f v_z %.1f: worst |bound - max(|dxy|/v_h, |dz|/v_z)| %.3g s, worst |c1 - (|d|/t_min - mean speed)| %.3g m/s; ", limits.v_h, limits.v_z, worst_bound, worst_cost);
+        std::snprintf(buf, sizeof(buf), "horizontal %.1f vertical %.1f: worst |bound - max(|dxy|/horizontal, |dz|/vertical)| %.3g s, worst |c1 - (|d|/t_min - mean speed)| %.3g m/s; ", limits.max_horizontal_velocity, limits.max_vertical_velocity, worst_bound, worst_cost);
         detail += buf;
     }
     report("K5", pass, detail);
@@ -301,13 +301,13 @@ void caseK7(const ka::Limits& limits) {
         worst_gap = std::max(worst_gap, gap);
         worst_velocity = std::max(worst_velocity, velocity_error);
         worst_rate = std::max(worst_rate, rate_jump);
-        gap_misses += gap > limits.v_h * kDt + kEps;
+        gap_misses += gap > limits.max_horizontal_velocity * kDt + kEps;
         velocity_misses += velocity_error > kEps;
         rate_misses += rate_jump > limits.heading_accel * kDt + kEps;
         length_misses += moved->TrajectoryPoints.size() != edge->TrajectoryPoints.size();
     }
     char buf[300];
-    std::snprintf(buf, sizeof(buf), "gap>%.2f m %d/200 (worst %.3f), start velocity != parent end %d/200 (worst %.3g), |first rate - parent rate|>%.2f %d/200 (worst %.3f), length changed %d/200", limits.v_h * kDt, gap_misses, worst_gap, velocity_misses, worst_velocity, limits.heading_accel * kDt, rate_misses, worst_rate, length_misses);
+    std::snprintf(buf, sizeof(buf), "gap>%.2f m %d/200 (worst %.3f), start velocity != parent end %d/200 (worst %.3g), |first rate - parent rate|>%.2f %d/200 (worst %.3f), length changed %d/200", limits.max_horizontal_velocity * kDt, gap_misses, worst_gap, velocity_misses, worst_velocity, limits.heading_accel * kDt, rate_misses, worst_rate, length_misses);
     report("K7", gap_misses == 0 && velocity_misses == 0 && rate_misses == 0 && length_misses == 0, buf);
 }
 

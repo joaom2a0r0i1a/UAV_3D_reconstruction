@@ -1,4 +1,5 @@
 #include "motion_planning/KRH_NBVP/KRH_NBVP.h"
+#include "motion_planning/planner_helpers.h"
 
 KRH_NBVP::KRH_NBVP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     : nh_(nh), nh_private_(nh_private), segment_evaluator(nh_private_), voxblox_server_(nh_, nh_private_) {
@@ -20,11 +21,11 @@ KRH_NBVP::KRH_NBVP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     }
 
     // UAV Parameters
-    param_loader.loadParam("uav_parameters/max_vel", max_velocity);
+    param_loader.loadParam("uav_parameters/max_horizontal_vel", max_horizontal_velocity);
+    param_loader.loadParam("uav_parameters/max_vertical_vel", max_vertical_velocity);
     param_loader.loadParam("uav_parameters/max_accel", max_accel);
     param_loader.loadParam("uav_parameters/max_heading_vel", max_heading_velocity);
     param_loader.loadParam("uav_parameters/max_heading_accel", max_heading_accel);
-    param_loader.loadParam("uav_parameters/max_vertical_vel", max_vertical_velocity_, max_velocity);
 
     // RRT Tree
     param_loader.loadParam("rrt/N_max", N_max);
@@ -134,24 +135,7 @@ double KRH_NBVP::getMapDistance(const Eigen::Vector3d& position) const {
 }
 
 bool KRH_NBVP::isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const {
-    const auto esdf = voxblox_server_.getEsdfMapPtr();
-    bool saw_unknown = false;
-    auto distance_at = [&esdf, &saw_unknown](const Eigen::Vector3d& position, double* distance) {
-        const bool known = esdf && esdf->getDistanceAtPosition(position, distance);
-        saw_unknown = saw_unknown || !known;
-        return known;
-    };
-    const bool states_free = kino_rrt_star::isTrajectoryCollisionFree(trajectory, distance_at, uav_radius, optimistic_edges_);
-    double end_distance = 0.0;
-    const bool end_known = distance_at(trajectory->TrajectoryPoints.back()->point.head<3>(), &end_distance);
-    if (!end_known || (!states_free && saw_unknown && !optimistic_edges_)) {
-        ++unknown_rejects_;
-        return false;
-    }
-    if (!states_free) {
-        ++obstacle_rejects_;
-    }
-    return states_free;
+    return planner_helpers::isTrajectoryCollisionFree(voxblox_server_, trajectory, uav_radius, optimistic_edges_);
 }
 
 void KRH_NBVP::GetTransformation() {
@@ -221,7 +205,6 @@ void KRH_NBVP::planStep() {
     bool isFirstIteration = true;
     int j = 1;
     collision_id_counter_ = 0;
-    bounds_rejects_ = unknown_rejects_ = obstacle_rejects_ = 0;
     int expanded_num_nodes = 0;
     ros::WallTime plan_start_ = ros::WallTime::now();
     while (j < N_max || best_score_ <= 0.0) {
@@ -238,8 +221,8 @@ void KRH_NBVP::planStep() {
                 reset_velocity = true;
                 double root_distance = -1.0;
                 const bool root_known = voxblox_server_.getEsdfMapPtr() && voxblox_server_.getEsdfMapPtr()->getDistanceAtPosition(root_ptr->TrajectoryPoints.back()->point.head<3>(), &root_distance);
-                ROS_WARN("[KRH_NBVP]: Backtracking (%s after %.1fs, tree=%d) -> executed node %zu; root speed %.2f m/s, root distance %s%.2f m; rejected edges: bounds %d, unknown %d, obstacle %d",
-                         boxed_in ? "boxed-in" : "timeout", plan_elapsed, j, executed_path_.size(), root_ptr->TrajectoryPoints.back()->velocity.norm(), root_known ? "" : "unknown ", root_distance, bounds_rejects_, unknown_rejects_, obstacle_rejects_);
+                ROS_WARN("[KRH_NBVP]: Backtracking (%s after %.1fs, tree=%d) -> executed node %zu; root speed %.2f m/s, root distance %s%.2f m",
+                         boxed_in ? "boxed-in" : "timeout", plan_elapsed, j, executed_path_.size(), root_ptr->TrajectoryPoints.back()->velocity.norm(), root_known ? "" : "unknown ", root_distance);
                 best_branch.clear();
                 return;
             }
@@ -260,7 +243,7 @@ void KRH_NBVP::planStep() {
             KinoRRTStar.findNearestKD(node_position.head(3), nearest_trajectory_best);
 
             std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory_best_owned;
-            KinoRRTStar.repropagate(best_branch[i].get(), nearest_trajectory_best, max_velocity, max_vertical_velocity_, max_heading_velocity, max_heading_accel, new_trajectory_best_owned);
+            KinoRRTStar.repropagate(best_branch[i].get(), nearest_trajectory_best, max_horizontal_velocity, max_vertical_velocity, max_heading_velocity, max_heading_accel, new_trajectory_best_owned);
             kino_rrt_star::Trajectory* new_trajectory_best = new_trajectory_best_owned.get();
             if (!isTrajectoryCollisionFree(new_trajectory_best)) {
                 continue;
@@ -312,12 +295,11 @@ void KRH_NBVP::planStep() {
             KinoRRTStar.computeAccelerationSampling(max_accel, accel);
 
             std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory = std::make_unique<kino_rrt_star::Trajectory>();
-            KinoRRTStar.steer_trajectory(nearest_trajectory, max_velocity, rand_point_yaw[3], accel, max_heading_velocity, max_heading_accel, new_trajectory, max_vertical_velocity_, edge_duration_);
+            KinoRRTStar.steer_trajectory(nearest_trajectory, max_horizontal_velocity, max_vertical_velocity, rand_point_yaw[3], accel, max_heading_velocity, max_heading_accel, new_trajectory, edge_duration_);
 
             if (new_trajectory->TrajectoryPoints.back()->point[0] > max_x || new_trajectory->TrajectoryPoints.back()->point[0] < min_x || new_trajectory->TrajectoryPoints.back()->point[1] < min_y || new_trajectory->TrajectoryPoints.back()->point[1] > max_y || new_trajectory->TrajectoryPoints.back()->point[2] < min_z || new_trajectory->TrajectoryPoints.back()->point[2] > max_z) {
                 new_trajectory.reset();
                 collision_id_counter_++;
-                ++bounds_rejects_;
                 break;
             }
 
@@ -694,7 +676,7 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
             std::unique_ptr<kino_rrt_star::Trajectory> coast;
             if (tail_sec < kino_reference::kTailMaxSec) {
                 const kino_rrt_star::Node& tail_end = tail.empty() ? *next_best_trajectory->TrajectoryPoints.back() : *tail.back()->TrajectoryPoints.back();
-                coast = kino_reference::coastEdge(KinoRRTStar, tail_end, max_velocity, max_vertical_velocity_, max_heading_velocity, max_heading_accel, kino_reference::kTailMaxSec - tail_sec);
+                coast = kino_reference::coastEdge(KinoRRTStar, tail_end, max_horizontal_velocity, max_vertical_velocity, max_heading_velocity, max_heading_accel, kino_reference::kTailMaxSec - tail_sec);
                 tail.push_back(coast.get());
             }
             const auto esdf = voxblox_server_.getEsdfMapPtr();

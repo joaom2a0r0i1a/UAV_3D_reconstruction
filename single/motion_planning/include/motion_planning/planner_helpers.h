@@ -13,6 +13,7 @@
 #include <visualization_msgs/Marker.h>
 #include <voxblox_ros/esdf_server.h>
 #include <rrt_construction/rrt_star_kd.h>
+#include <rrt_construction/kino_rrt_star_kd.h>
 #include <gain_evaluation/gain_evaluator.h>
 #include <mrs_msgs/Reference.h>
 #include <geometry_msgs/Pose.h>
@@ -28,6 +29,9 @@ bool isPathCollisionFree(const voxblox::EsdfServer& server, const std::vector<rr
 // Edge clearance check
 bool isEdgeCollisionFree(const voxblox::EsdfServer& server, const Eigen::Vector3d& from, const Eigen::Vector3d& to,
                          double uav_radius, double resolution, bool optimistic_edges);
+
+bool isTrajectoryCollisionFree(const voxblox::EsdfServer& server, const kino_rrt_star::Trajectory* trajectory,
+                               double uav_radius, bool optimistic_edges);
 
 // Distance between a Reference waypoint and a Pose.
 double distance(const std::unique_ptr<mrs_msgs::Reference>& waypoint, const geometry_msgs::Pose& pose);

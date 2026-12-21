@@ -126,11 +126,11 @@ class KAEP {
     double bounded_radius;
 
     // UAV parameters
-    double max_velocity;
+    double max_horizontal_velocity;
+    double max_vertical_velocity;
     double max_accel;
     double max_heading_velocity;
     double max_heading_accel;
-    double max_vertical_velocity_;
 
     // RRT Parameters
     int N_max;
@@ -214,9 +214,6 @@ class KAEP {
     int trajectory_id_counter_;
     int best_trajectory_id_counter_;
     int collision_id_counter_;
-    int bounds_rejects_ = 0;
-    mutable int unknown_rejects_ = 0;
-    mutable int obstacle_rejects_ = 0;
     int iteration_;
     double rotate_ms_ = 0.0;
 

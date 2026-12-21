@@ -40,11 +40,11 @@ bool send(mrs_lib::ServiceClientHandler<mrs_msgs::TrajectoryReferenceSrv>& clien
     return true;
 }
 
-std::unique_ptr<kino_rrt_star::Trajectory> coastEdge(kino_rrt_star& lib, const kino_rrt_star::Node& from, double max_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, double duration) {
+std::unique_ptr<kino_rrt_star::Trajectory> coastEdge(kino_rrt_star& lib, const kino_rrt_star::Node& from, double max_horizontal_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, double duration) {
     kino_rrt_star::Trajectory start(std::make_unique<kino_rrt_star::Node>(from));
     auto edge = std::make_unique<kino_rrt_star::Trajectory>();
     Eigen::Vector3d no_acceleration = Eigen::Vector3d::Zero();
-    lib.steer_trajectory_linear(&start, max_velocity, no_acceleration, edge, max_vertical_velocity, duration);
+    lib.steer_trajectory_linear(&start, max_horizontal_velocity, max_vertical_velocity, no_acceleration, edge, duration);
     lib.steer_trajectory_angular(&start, from.point[3], max_heading_velocity, max_heading_acceleration, edge.get());
     edge->parent = nullptr;
     return edge;
