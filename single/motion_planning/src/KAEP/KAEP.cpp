@@ -24,6 +24,7 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     param_loader.loadParam("uav_parameters/max_accel", max_accel);
     param_loader.loadParam("uav_parameters/max_heading_vel", max_heading_velocity);
     param_loader.loadParam("uav_parameters/max_heading_accel", max_heading_accel);
+    param_loader.loadParam("uav_parameters/max_vertical_vel", max_vertical_velocity_, max_velocity);
 
     // RRT Tree
     param_loader.loadParam("local_planning/N_max", N_max);
@@ -52,6 +53,9 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     param_loader.loadParam("path/global_lambda", global_lambda);
     param_loader.loadParam("path/global_lambda2", global_lambda2);
     param_loader.loadParam("path/max_acceleration_iterations", max_accel_iterations);
+    param_loader.loadParam("path/edge_duration", edge_duration_, kino_rrt_star::kDefaultEdgeDuration);
+    param_loader.loadParam("path/optimistic_iterations", optimistic_iterations_, 5);
+    param_loader.loadParam("path/replan_time_left", replan_time_left_);
     param_loader.loadParam("path/recovery_enabled", recovery_enabled_, true);
     param_loader.loadParam("path/recovery_boxed_deadline", recovery_boxed_deadline_, 4.0);
     param_loader.loadParam("path/recovery_min_tree", recovery_min_tree_, 10);
@@ -141,11 +145,17 @@ double KAEP::getMapDistance(const Eigen::Vector3d& position) const {
 }
 
 bool KAEP::isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const {
-    const kino_rrt_star::Node* node = trajectory->TrajectoryPoints.back().get();
-    if (getMapDistance(node->point.head(3)) < uav_radius) {
-        return false;
+    const auto esdf = voxblox_server_.getEsdfMapPtr();
+    auto distance_at = [&esdf](const Eigen::Vector3d& position, double* distance) {
+        return esdf && esdf->getDistanceAtPosition(position, distance);
+    };
+    return kino_rrt_star::isTrajectoryCollisionFree(trajectory, distance_at, uav_radius, optimistic_edges_);
+}
+
+void KAEP::scoreReachedHeading(kino_rrt_star::Trajectory* trajectory, double target_heading) {
+    if (!kino_rrt_star::headingReached(trajectory, target_heading)) {
+        trajectory->gain = segment_evaluator.computeFixedGainRaycasting(trajectory->TrajectoryPoints.back()->point);
     }
-    return true;
 }
 
 void KAEP::GetTransformation() {
@@ -210,7 +220,7 @@ void KAEP::localPlanner() {
     if (current_waypoint_) {
         std::unique_ptr<kino_rrt_star::Node> root_node;
         if (!reset_velocity) {
-            root_node = std::make_unique<kino_rrt_star::Node>(next_start, velocity, Eigen::Vector3d::Zero());
+            root_node = std::make_unique<kino_rrt_star::Node>(next_start, next_start_velocity_, Eigen::Vector3d::Zero(), next_start_heading_rate_);
         } else {
             root_node = std::make_unique<kino_rrt_star::Node>(next_start, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
         }
@@ -278,9 +288,12 @@ void KAEP::localPlanner() {
             kino_rrt_star::Trajectory* nearest_trajectory_best = nullptr;
             KinoRRTStar.findNearestKD(node_position.head(3), nearest_trajectory_best);
 
-            std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory_best_owned = best_branch[i]->clone();
+            std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory_best_owned;
+            KinoRRTStar.repropagate(best_branch[i].get(), nearest_trajectory_best, max_velocity, max_vertical_velocity_, max_heading_velocity, max_heading_accel, new_trajectory_best_owned);
             kino_rrt_star::Trajectory* new_trajectory_best = new_trajectory_best_owned.get();
-            new_trajectory_best->parent = nearest_trajectory_best;
+            if (!isTrajectoryCollisionFree(new_trajectory_best)) {
+                continue;
+            }
             visualize_node(new_trajectory_best->TrajectoryPoints.back()->point, node_size, ns);
 
             trajectory_point = new_trajectory_best->TrajectoryPoints.back()->point;
@@ -291,11 +304,8 @@ void KAEP::localPlanner() {
                 result_best.second -= 2 * M_PI;
             }
 
-            new_trajectory_best->TrajectoryPoints.back()->point[3] = result_best.second;
             KinoRRTStar.steer_trajectory_angular(nearest_trajectory_best, result_best.second, max_heading_velocity, max_heading_accel, new_trajectory_best);
-
-            // Make sure the heading of the last node is correct
-            new_trajectory_best->TrajectoryPoints.back()->point[3] = result_best.second;
+            scoreReachedHeading(new_trajectory_best, result_best.second);
 
             segment_evaluator.computeCostTwo(new_trajectory_best);
             segment_evaluator.computeScore(new_trajectory_best, lambda, lambda2);
@@ -334,7 +344,7 @@ void KAEP::localPlanner() {
             KinoRRTStar.computeAccelerationSampling(max_accel, accel);
 
             std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory = std::make_unique<kino_rrt_star::Trajectory>();
-            KinoRRTStar.steer_trajectory_linear(nearest_trajectory, max_velocity, accel, new_trajectory);
+            KinoRRTStar.steer_trajectory_linear(nearest_trajectory, max_velocity, accel, new_trajectory, max_vertical_velocity_, edge_duration_);
 
             if (new_trajectory->TrajectoryPoints.back()->point[0] > max_x || new_trajectory->TrajectoryPoints.back()->point[0] < min_x || new_trajectory->TrajectoryPoints.back()->point[1] < min_y || new_trajectory->TrajectoryPoints.back()->point[1] > max_y || new_trajectory->TrajectoryPoints.back()->point[2] < min_z || new_trajectory->TrajectoryPoints.back()->point[2] > max_z) {
                 new_trajectory.reset();
@@ -361,11 +371,8 @@ void KAEP::localPlanner() {
                 result.second -= 2 * M_PI;
             }
 
-            new_trajectory->TrajectoryPoints.back()->point[3] = result.second;
             KinoRRTStar.steer_trajectory_angular(nearest_trajectory, result.second, max_heading_velocity, max_heading_accel, new_trajectory.get());
-
-            // Make sure the heading of the last node is correct
-            new_trajectory->TrajectoryPoints.back()->point[3] = result.second;
+            scoreReachedHeading(new_trajectory.get(), result.second);
 
             segment_evaluator.computeCostTwo(new_trajectory.get());
             segment_evaluator.computeScore(new_trajectory.get(), lambda, lambda2);
@@ -443,7 +450,7 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
     if (current_waypoint_) {
         std::unique_ptr<kino_rrt_star::Node> global_root_node;
         if (!reset_velocity) {
-            global_root_node = std::make_unique<kino_rrt_star::Node>(next_start, velocity, Eigen::Vector3d::Zero());
+            global_root_node = std::make_unique<kino_rrt_star::Node>(next_start, next_start_velocity_, Eigen::Vector3d::Zero(), next_start_heading_rate_);
         } else {
             global_root_node = std::make_unique<kino_rrt_star::Node>(next_start, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
         }
@@ -501,7 +508,7 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
             KinoRRTStar.computeAccelerationSampling(max_accel, accel);
 
             std::unique_ptr<kino_rrt_star::Trajectory> global_new_trajectory = std::make_unique<kino_rrt_star::Trajectory>();
-            KinoRRTStar.steer_trajectory_linear(global_nearest_trajectory, max_velocity, accel, global_new_trajectory);
+            KinoRRTStar.steer_trajectory_linear(global_nearest_trajectory, max_velocity, accel, global_new_trajectory, max_vertical_velocity_, edge_duration_);
             bool OutOfBounds = false;
 
             if (global_new_trajectory->TrajectoryPoints.back()->point[0] > max_x || global_new_trajectory->TrajectoryPoints.back()->point[0] < min_x || global_new_trajectory->TrajectoryPoints.back()->point[1] < min_y || global_new_trajectory->TrajectoryPoints.back()->point[1] > max_y || global_new_trajectory->TrajectoryPoints.back()->point[2] < min_z || global_new_trajectory->TrajectoryPoints.back()->point[2] > max_z) {
@@ -594,11 +601,8 @@ bool KAEP::getGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
             result.second -= 2 * M_PI;
         }
 
-        trajectory->TrajectoryPoints.back()->point[3] = result.second;
         KinoRRTStar.steer_trajectory_angular(trajectory->parent, result.second, max_heading_velocity, max_heading_accel, trajectory);
-
-        // Make sure the heading of the last node is correct
-        trajectory->TrajectoryPoints.back()->point[3] = result.second;
+        scoreReachedHeading(trajectory, result.second);
 
         if (trajectory->gain < 0.1) {
             return false;
@@ -706,6 +710,8 @@ void KAEP::rotate() {
         // Max yaw rate is 2.0 rad/s so we wait 0.2*M_PI seconds between points
         ros::Duration(0.4 * M_PI).sleep();
     }
+    timeline_.reset();
+    reset_velocity = true;
     rotate_ms_ += (ros::WallTime::now() - rotate_t0).toSec() * 1000.0;
 }
 
@@ -841,6 +847,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
             break;
         }
         case STATE_PLANNING: {
+            optimistic_edges_ = (iteration_ < optimistic_iterations_);
             retreating_ = false;
             {
                 const ros::WallTime plan_t0 = ros::WallTime::now();
@@ -880,6 +887,8 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 retreat_reference.reference = *current_waypoint_;
                 pub_reference.publish(retreat_reference.reference);
                 pub_initial_reference.publish(retreat_reference);
+                timeline_.reset();
+                goto_active_ = true;
 
                 ros::Duration(1).sleep();
 
@@ -900,33 +909,20 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
             visualize_frustum(next_best_trajectory->TrajectoryPoints.back().get());
             visualize_unknown_voxels(next_best_trajectory->TrajectoryPoints.back().get());
 
-            mrs_msgs::TrajectoryReferenceSrv srv_trajectory_reference;
-
-            srv_trajectory_reference.request.trajectory.header.frame_id = ns + "/" + frame_id;
-            srv_trajectory_reference.request.trajectory.header.stamp = ros::Time::now();
-            srv_trajectory_reference.request.trajectory.input_id = iteration_;
-            srv_trajectory_reference.request.trajectory.fly_now = true;
-            srv_trajectory_reference.request.trajectory.use_heading = true;
-
-            srv_trajectory_reference.request.trajectory.dt = 0.1;
-
-            mrs_msgs::Reference reference;
+            std::vector<Eigen::Vector4d> branch;
             std::vector<Eigen::Vector4d> segment_ends;
             const kino_rrt_star::Trajectory* target_trajectory = next_best_trajectory;
+            const kino_rrt_star::Node branch_end = *next_best_trajectory->TrajectoryPoints.back();
 
             while (next_best_trajectory && next_best_trajectory->parent) {
                 segment_ends.push_back(next_best_trajectory->TrajectoryPoints.back()->point);
                 for (int i = next_best_trajectory->TrajectoryPoints.size() - 1; i >= 0; i--) {
-                    reference.position.x = next_best_trajectory->TrajectoryPoints[i]->point[0];
-                    reference.position.y = next_best_trajectory->TrajectoryPoints[i]->point[1];
-                    reference.position.z = next_best_trajectory->TrajectoryPoints[i]->point[2];
-                    reference.heading = next_best_trajectory->TrajectoryPoints[i]->point[3];
-                    srv_trajectory_reference.request.trajectory.points.push_back(reference);
+                    branch.push_back(next_best_trajectory->TrajectoryPoints[i]->point);
                 }
                 next_best_trajectory = next_best_trajectory->parent;
             }
 
-            std::reverse(srv_trajectory_reference.request.trajectory.points.begin(), srv_trajectory_reference.request.trajectory.points.end());
+            std::reverse(branch.begin(), branch.end());
 
             // Store Flown Path
             if (executed_path_.empty() && next_best_trajectory) {
@@ -943,41 +939,39 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 }
             }
 
-            for (const auto& point : srv_trajectory_reference.request.trajectory.points) {
+            const kino_rrt_star::TimedReference timed_reference = timeline_.next(ros::Time::now().toSec(), branch);
+            const mrs_msgs::TrajectoryReference trajectory = kino_reference::makeTrajectory(timed_reference, ns + "/" + frame_id, iteration_);
+            for (const auto& point : trajectory.points) {
                 pub_reference.publish(point);
             }
 
-            bool success_trajectory = sc_trajectory_reference.call(srv_trajectory_reference);
-
-            if (!success_trajectory) {
-                ROS_ERROR("[KAEP]: service call for trajectory reference failed");
+            if (!kino_reference::send(sc_trajectory_reference, trajectory, pub_sent_trajectory, "KAEP")) {
                 changeState(STATE_STOPPED);
                 return;
-            } else {
-                if (!srv_trajectory_reference.response.success) {
-                    ROS_ERROR("[KAEP]: service call for trajectory reference failed: '%s'", srv_trajectory_reference.response.message.c_str());
-                    changeState(STATE_STOPPED);
-                    return;
-                }
             }
-            pub_sent_trajectory.publish(srv_trajectory_reference.request.trajectory);
-
-            ros::Duration(1).sleep();
+            timeline_.sent(timed_reference, control_manager_diag.tracker_status, ros::Time::now());
+            next_start_velocity_ = branch_end.velocity;
+            next_start_heading_rate_ = branch_end.heading_rate;
 
             changeState(STATE_MOVING);
             break;
         }
         case STATE_MOVING: {
+            if (goto_active_) {
+                if (!control_manager_diag.tracker_status.have_goal) {
+                    goto_active_ = false;
+                    changeState(STATE_PLANNING);
+                }
+                break;
+            }
+            if (!timeline_.loaded(control_manager_diag.tracker_status, ros::Time::now())) {
+                break;
+            }
             if (control_manager_diag.tracker_status.have_goal) {
                 ROS_INFO("[KAEP]: tracker has goal");
-                mrs_msgs::UavState::ConstPtr uav_state_here = sub_uav_state.getMsg();
-                geometry_msgs::Pose current_pose = uav_state_here->pose;
-                double current_yaw = mrs_lib::getYaw(current_pose);
-
-                double dist = distance(current_waypoint_, current_pose);
-                double yaw_difference = fabs(atan2(sin(current_waypoint_->heading - current_yaw), cos(current_waypoint_->heading - current_yaw)));
-                ROS_INFO("[KAEP]: Distance to waypoint: %.2f", dist);
-                if (dist <= 0.6 * step_size && yaw_difference <= 0.4 * M_PI) {
+                const double time_left = kino_reference::timeLeft(control_manager_diag.tracker_status, kino_rrt_star::kDt);
+                ROS_INFO("[KAEP]: Time left on the trajectory: %.2f s", time_left);
+                if (time_left <= replan_time_left_) {
                     changeState(STATE_PLANNING);
                 }
             } else {

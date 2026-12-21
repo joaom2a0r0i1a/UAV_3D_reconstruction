@@ -24,6 +24,7 @@
 
 #include <Eigen/Core>
 #include <rrt_construction/kino_rrt_star_kd.h>
+#include "motion_planning/kino_reference.h"
 #include <gain_evaluation/gain_evaluator.h>
 
 typedef enum {
@@ -116,6 +117,7 @@ class KRH_NBVP {
     double max_accel;
     double max_heading_velocity;
     double max_heading_accel;
+    double max_vertical_velocity_;
 
     // Tree Parameters
     int N_max;
@@ -142,6 +144,10 @@ class KRH_NBVP {
     double lambda2;
     int max_accel_iterations;
     bool reset_velocity;
+    double edge_duration_;
+    bool optimistic_edges_ = true;
+    int optimistic_iterations_;
+    double replan_time_left_;
 
     // Recovery
     bool recovery_enabled_ = true;
@@ -154,6 +160,10 @@ class KRH_NBVP {
     kino_rrt_star::Trajectory* next_best_trajectory = nullptr;
     Eigen::Vector4d trajectory_point;
     Eigen::Vector4d next_start;
+    Eigen::Vector3d next_start_velocity_ = Eigen::Vector3d::Zero();
+    double next_start_heading_rate_ = 0.0;
+    kino_reference::Timeline timeline_;
+    bool goto_active_ = false;
 
     // Retreat Along Flown Path
     std::vector<Eigen::Vector4d> executed_path_;

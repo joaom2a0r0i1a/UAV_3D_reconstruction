@@ -73,8 +73,9 @@ add_library(RH_NBVP_lib
 )
 
  # Add library targets
- add_library(KRH_NBVP_lib 
+ add_library(KRH_NBVP_lib
   src/KRH_NBVP/KRH_NBVP.cpp
+  src/kino_reference.cpp
  )
 
  # Add library targets
@@ -86,6 +87,7 @@ add_library(AEP_lib
   # Add library targets
 add_library(KAEP_lib
   src/KAEP/KAEP.cpp
+  src/kino_reference.cpp
   )
 
 add_library(KinoBench_lib

@@ -1,26 +1,24 @@
 #include "motion_planning/kino_reference.h"
 
-#include <mrs_lib/attitude_converter.h>
-
-#include <cmath>
+#include <algorithm>
 
 namespace kino_reference {
 
-mrs_msgs::TrajectoryReference makeTrajectory(const std::vector<Eigen::Vector4d>& points, const std::string& frame_id, int input_id) {
+mrs_msgs::TrajectoryReference makeTrajectory(const kino_rrt_star::TimedReference& reference, const std::string& frame_id, int input_id) {
     mrs_msgs::TrajectoryReference trajectory;
     trajectory.header.frame_id = frame_id;
-    trajectory.header.stamp = ros::Time::now();
+    trajectory.header.stamp = ros::Time(reference.t0);
     trajectory.input_id = input_id;
     trajectory.fly_now = true;
     trajectory.use_heading = true;
-    trajectory.dt = kTrajectoryDt;
-    for (const Eigen::Vector4d& p : points) {
-        mrs_msgs::Reference reference;
-        reference.position.x = p[0];
-        reference.position.y = p[1];
-        reference.position.z = p[2];
-        reference.heading = p[3];
-        trajectory.points.push_back(reference);
+    trajectory.dt = reference.dt;
+    for (const Eigen::Vector4d& p : reference.points) {
+        mrs_msgs::Reference point;
+        point.position.x = p[0];
+        point.position.y = p[1];
+        point.position.z = p[2];
+        point.heading = p[3];
+        trajectory.points.push_back(point);
     }
     return trajectory;
 }
@@ -40,11 +38,31 @@ bool send(mrs_lib::ServiceClientHandler<mrs_msgs::TrajectoryReferenceSrv>& clien
     return true;
 }
 
-bool nearWaypoint(const Eigen::Vector4d& waypoint, const geometry_msgs::Pose& pose, double step_size) {
-    const double dist = (waypoint.head<3>() - Eigen::Vector3d(pose.position.x, pose.position.y, pose.position.z)).norm();
-    const double yaw = mrs_lib::AttitudeConverter(pose.orientation).getYaw();
-    const double yaw_difference = std::fabs(std::atan2(std::sin(waypoint[3] - yaw), std::cos(waypoint[3] - yaw)));
-    return dist <= 0.6 * step_size && yaw_difference <= 0.4 * M_PI;
+double timeLeft(const mrs_msgs::TrackerStatus& status, double dt) {
+    if (!status.tracking_trajectory) {
+        return 0.0;
+    }
+    return std::max(0, status.trajectory_length - 1 - status.trajectory_idx) * dt;
+}
+
+kino_rrt_star::TimedReference Timeline::next(double now, const std::vector<Eigen::Vector4d>& branch) const {
+    return kino_rrt_star::buildReference(sent_, now, branch);
+}
+
+void Timeline::sent(const kino_rrt_star::TimedReference& reference, const mrs_msgs::TrackerStatus& status, const ros::Time& when) {
+    sent_ = reference;
+    sent_length_ = status.trajectory_length;
+    sent_index_ = status.trajectory_idx;
+    sent_at_ = when;
+}
+
+void Timeline::reset() {
+    sent_ = kino_rrt_star::TimedReference();
+}
+
+bool Timeline::loaded(const mrs_msgs::TrackerStatus& status, const ros::Time& now) const {
+    const bool changed = status.trajectory_length != sent_length_ || status.trajectory_idx < sent_index_;
+    return changed || (now - sent_at_).toSec() >= kLoadTimeoutSec;
 }
 
 }

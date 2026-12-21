@@ -16,6 +16,7 @@
 
 #include <Eigen/Core>
 #include <rrt_construction/kino_rrt_star_kd.h>
+#include "motion_planning/kino_reference.h"
 
 #include <memory>
 #include <random>
@@ -69,7 +70,7 @@ class KinoBench {
     double max_accel_;
     double max_heading_velocity_;
     double max_heading_accel_;
-    double step_size_;
+    double replan_time_left_;
     double altitude_;
     double start_x_;
     double start_y_;
@@ -91,8 +92,8 @@ class KinoBench {
     int sets_flown_ = 0;
     double start_heading_ = 0.0;
     Eigen::Vector4d pose_ = Eigen::Vector4d::Zero();
-    Eigen::Vector4d next_start_ = Eigen::Vector4d::Zero();
     std::unique_ptr<kino_rrt_star::Node> last_end_;
+    kino_reference::Timeline timeline_;
     std::vector<EdgeCommand> script_;
     std::mt19937 gen_;
     kino_rrt_star lib_;

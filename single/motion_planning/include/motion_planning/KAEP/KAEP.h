@@ -28,6 +28,7 @@
 
 #include <Eigen/Core>
 #include <rrt_construction/kino_rrt_star_kd.h>
+#include "motion_planning/kino_reference.h"
 #include <rrt_construction/kd_tree.h>
 #include <gain_evaluation/gain_evaluator.h>
 
@@ -50,6 +51,7 @@ class KAEP {
 
     double getMapDistance(const Eigen::Vector3d& position) const;
     bool isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const;
+    void scoreReachedHeading(kino_rrt_star::Trajectory* trajectory, double target_heading);
     void GetTransformation();
 
     void planStep();
@@ -128,6 +130,7 @@ class KAEP {
     double max_accel;
     double max_heading_velocity;
     double max_heading_accel;
+    double max_vertical_velocity_;
 
     // RRT Parameters
     int N_max;
@@ -162,6 +165,10 @@ class KAEP {
     double global_lambda2;
     int max_accel_iterations;
     bool reset_velocity;
+    double edge_duration_;
+    bool optimistic_edges_ = true;
+    int optimistic_iterations_;
+    double replan_time_left_;
 
     // Recovery
     bool recovery_enabled_ = true;
@@ -175,6 +182,10 @@ class KAEP {
     kino_rrt_star::Trajectory* previous_best_global_trajectory = nullptr;
     Eigen::Vector4d trajectory_point;
     Eigen::Vector4d next_start;
+    Eigen::Vector3d next_start_velocity_ = Eigen::Vector3d::Zero();
+    double next_start_heading_rate_ = 0.0;
+    kino_reference::Timeline timeline_;
+    bool goto_active_ = false;
 
     // Global Planner variables
     kino_rrt_star::Trajectory* best_global_trajectory = nullptr;

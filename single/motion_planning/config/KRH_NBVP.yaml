@@ -13,6 +13,7 @@ uav_parameters:
   max_accel: 1.0         # [m/s^2]
   max_heading_vel: 2.0   # [rad/s]
   max_heading_accel: 2.0 # [rad/s^2]
+  max_vertical_vel: 1.0  # [m/s] up and down, as MRS (the speed limit is a cylinder)
 
 rrt:
   N_max: 50
@@ -35,6 +36,9 @@ path:
   lambda: 0.2                  # (tuning factor)
   lambda2: 0.5                 # (tuning factor)
   max_acceleration_iterations: 3
+  edge_duration: 2.0           # [s] states per edge = edge_duration / 0.1
+  optimistic_iterations: 5     # replans whose collision check lets unknown cells pass
+  replan_time_left: 2.0        # [s] replan when the tracker has this much trajectory left: MPC braking onset 1.84 s + KRH-NBVP planning time p95 0.12 s
   recovery_enabled: true       # in-planner backtrack on | off
   recovery_boxed_deadline: 4.0 # [s]
   recovery_min_tree: 10        # tree size still counted as boxed in
