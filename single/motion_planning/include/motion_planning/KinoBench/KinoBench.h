@@ -35,16 +35,13 @@ class KinoBench {
   private:
     enum class State { Idle, Initialize, Climb, Planning, Moving, Draining, Stopped };
 
-    /// accel is in the bench frame (x along the start heading); a chained command is sent in one trajectory with the
-    /// command before it, and a trajectory holding a held command is flown to its end before the next plan. A brake
-    /// command decelerates from the planned start velocity to rest over the edge, keeping the heading.
     struct EdgeCommand {
         std::string set;
-        Eigen::Vector3d accel;
+        Eigen::Vector3d accel_bench_frame;
         double heading_offset;
         bool random;
         bool chained;
-        bool hold;
+        bool fly_to_end;
         bool brake;
     };
 

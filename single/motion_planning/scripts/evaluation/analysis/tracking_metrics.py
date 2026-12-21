@@ -171,8 +171,6 @@ class Run:
             self.t_begin = self.t_end = None
 
     def committed_until(self, k):
-        """Planned time of the root the planner logged for send k (the end of its committed part, after which the
-        tail is tentative); infinity when it logged none (a send with no tail, as before root lines existed)."""
         pub = self.sent[k][0]
         near = [root for when, root in self.roots if abs(when - pub) <= ROOT_MATCH_S]
         return near[0] if near else np.inf
@@ -185,7 +183,6 @@ class Run:
         return k
 
     def planned(self, times):
-        """Planned (x, y, z, heading) at each time, from the trajectory active then; NaN before the first."""
         out = np.full((len(times), 4), np.nan)
         switch_times = np.array([s[0] for s in self.sent])
         ks = np.searchsorted(switch_times, times, side='right') - 1
@@ -210,7 +207,6 @@ class Run:
         return out
 
     def reference(self, times):
-        """The tracker's reference position at each time, linear between its samples; NaN when the bag has none."""
         r = self.ref
         if len(r) < 2:
             return np.full((len(times), 3), np.nan)
@@ -225,7 +221,6 @@ def planned_speed(run, times):
 
 
 def switch_checks(run):
-    """Per-run values of the three switch checks, as a dict."""
     res = {'switches': max(0, len(run.sent) - 1), 'jump': 0.0, 'old_points': 0, 'old_missed': 0,
            'worst_dist': 0.0, 'drop': 0.0, 'heading_step': 0.0}
     if res['switches'] == 0 or len(run.cmd) < 2:

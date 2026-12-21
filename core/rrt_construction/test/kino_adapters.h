@@ -8,9 +8,6 @@
 #include <memory>
 #include <vector>
 
-/// Adapters between the kino_checks cases and the library: the fixed model (heading law with the carried rate,
-/// cylinder speed limit and c1, edge duration, re-propagation, per-state collision, reference builder). No planner
-/// forces the last heading of an edge any more.
 namespace kino_adapters {
 
 using Traj = kino_rrt_star::Trajectory;

@@ -15,9 +15,9 @@ class kino_rrt_star {
   public:
     /// State spacing of every edge [s].
     static constexpr double kDt = 0.1;
-    /// Edge duration when a caller gives none [s] (the RA-L code's 2 s horizon).
+    /// Edge duration when a caller gives none [s].
     static constexpr double kDefaultEdgeDuration = 2.0;
-    /// An edge reaches its target heading when its last heading is this close [rad] (max heading rate x kDt).
+    /// An edge reaches its target heading when its last heading is this close [rad].
     static constexpr double kHeadingTolerance = 0.2;
 
     struct Node {

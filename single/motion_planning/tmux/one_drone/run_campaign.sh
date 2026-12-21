@@ -186,7 +186,6 @@ set_world(){
 }
 
 # ---- Planner Switch ----
-# Set the planner, arg aep | nbvp | kaep | krhnbvp | kinobench
 set_planner(){
   case "$1" in
     aep)       export PLANNER_KIND=aep ;;

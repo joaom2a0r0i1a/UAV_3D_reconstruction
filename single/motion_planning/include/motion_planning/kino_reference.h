@@ -41,8 +41,7 @@ bool send(mrs_lib::ServiceClientHandler<mrs_msgs::TrajectoryReferenceSrv>& clien
 /// braking view at the trigger, and all a late replan lets the UAV fly past the root.
 constexpr double kTailMaxSec = 5.0;
 
-/// Least sent reference after a send lands for the MPC not to brake for its end [s]: in KRH-NBVP smoke run 11 the
-/// commanded speed stayed within 0.047 m/s of the plan at every switch whose previous tail was at least 2 s long.
+/// Least sent reference after a send lands for the MPC not to brake for its end [s].
 constexpr double kMinTailSec = 2.0;
 
 /// An edge that extends a short tail: duration from the state from with zero acceleration and the heading held (its
@@ -52,7 +51,7 @@ std::unique_ptr<kino_rrt_star::Trajectory> coastEdge(kino_rrt_star& lib, const k
 
 /// Copies of the tail edges' states the UAV may fly if the next send is late, checked in the current map with the
 /// committed edges' rule: at most kTailMaxSec of them, cut before the first known state closer than uav_radius, and
-/// ending on a known state (unknown states inside pass, as in the RA-L code).
+/// ending on a known state (unknown states inside pass).
 std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safeTail(const std::vector<const kino_rrt_star::Trajectory*>& tail, const kino_rrt_star::DistanceFn& distance_at, double uav_radius);
 
 /// Time left on the tracker's trajectory [s]: (trajectory_length - 1 - trajectory_idx) * dt, 0 when it tracks none.

@@ -142,7 +142,7 @@ std::unique_ptr<kino_rrt_star::Trajectory> KinoBench::steerEdge(kino_rrt_star::T
         return brake_edge();
     }
     for (int attempt = 0; attempt < kBoxAttempts; ++attempt) {
-        Eigen::Vector3d accel = bench_to_world * command.accel;
+        Eigen::Vector3d accel = bench_to_world * command.accel_bench_frame;
         double target = wrapAngle(start_heading_ + command.heading_offset);
         if (command.random) {
             lib_.computeAccelerationSampling(max_accel_, accel);
@@ -215,10 +215,10 @@ void KinoBench::planStep() {
     lib_.resetEdgeStats();
     std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> edges;
     edges.push_back(steerEdge(root.get(), command));
-    holding_ = command.hold;
+    holding_ = command.fly_to_end;
     for (size_t k = next_command_ + 1; k < script_.size() && script_[k].chained; ++k) {
         edges.push_back(steerEdge(edges.back().get(), script_[k]));
-        holding_ = holding_ || script_[k].hold;
+        holding_ = holding_ || script_[k].fly_to_end;
     }
 
     const double plan_delay = std::uniform_real_distribution<double>(plan_delay_min_, plan_delay_max_)(gen_);
