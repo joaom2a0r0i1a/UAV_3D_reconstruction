@@ -58,6 +58,7 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     param_loader.loadParam("path/edge_duration", edge_duration_, kino_rrt_star::kDefaultEdgeDuration);
     param_loader.loadParam("path/optimistic_iterations", optimistic_iterations_, 5);
     param_loader.loadParam("path/replan_time_left", replan_time_left_);
+    param_loader.loadParam("path/global_replan_time_left", global_replan_time_left_);
     param_loader.loadParam("path/recovery_enabled", recovery_enabled_, true);
     param_loader.loadParam("path/recovery_boxed_deadline", recovery_boxed_deadline_, 4.0);
     param_loader.loadParam("path/recovery_min_tree", recovery_min_tree_, 10);
@@ -223,8 +224,8 @@ void KAEP::planStep() {
         ROS_INFO("[KAEP]: Planning Trajectory to Global Frontiers");
         const double now = ros::Time::now().toSec();
         const double to_root = timeline_.timeToRoot(now);
-        if (std::isfinite(to_root) && to_root < replan_time_left_ && !timeline_.holdingEnd()) {
-            const kino_rrt_star::Node root = timeline_.advanceRoot(now, replan_time_left_);
+        if (std::isfinite(to_root) && to_root < global_replan_time_left_ && !timeline_.holdingEnd()) {
+            const kino_rrt_star::Node root = timeline_.advanceRoot(now, global_replan_time_left_);
             ROS_INFO("[KAEP]: Global tree root moved along the sent reference from %.2f s to %.2f s ahead", to_root, timeline_.timeToRoot(now));
             next_start = root.point;
             next_start_velocity_ = root.velocity;
