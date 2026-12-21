@@ -175,9 +175,6 @@ void KAEP::evaluateGainsGPU(const std::vector<kino_rrt_star::Trajectory*>& traje
         kino_rrt_star::Trajectory* trajectory = trajectories[i];
         trajectory->gain = results[i].first;
         KinoRRTStar.steer_trajectory_angular(trajectory->parent, results[i].second, max_heading_velocity, max_heading_accel, trajectory);
-        if (!kino_rrt_star::headingReached(trajectory, results[i].second)) {
-            unreached.push_back(i);
-        }
     }
     if (unreached.empty()) {
         return;
@@ -411,7 +408,9 @@ void KAEP::localPlanner() {
 
             ++j;
         }
-        evaluatePending(false);
+        if (!best_branch.empty()) {
+            evaluatePending(false);
+        }
 
         if (j >= N_max && best_score_ > g_zero) {
             break;
