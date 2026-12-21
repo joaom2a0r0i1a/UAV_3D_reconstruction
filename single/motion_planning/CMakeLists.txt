@@ -44,6 +44,7 @@ set(LIBRARIES
   KRH_NBVP_lib
   AEP_lib
   KAEP_lib
+  KinoBench_lib
   )
 
   # Define Catkin package
@@ -83,8 +84,13 @@ add_library(AEP_lib
   )
 
   # Add library targets
-add_library(KAEP_lib 
+add_library(KAEP_lib
   src/KAEP/KAEP.cpp
+  )
+
+add_library(KinoBench_lib
+  src/KinoBench/KinoBench.cpp
+  src/kino_reference.cpp
   )
 
 
@@ -93,18 +99,21 @@ add_dependencies(RH_NBVP_lib ${catkin_EXPORTED_TARGETS} ${${PROJECT_NAME}_EXPORT
 add_dependencies(KRH_NBVP_lib ${catkin_EXPORTED_TARGETS} ${${PROJECT_NAME}_EXPORTED_TARGETS})
 add_dependencies(AEP_lib ${catkin_EXPORTED_TARGETS} ${${PROJECT_NAME}_EXPORTED_TARGETS})
 add_dependencies(KAEP_lib ${catkin_EXPORTED_TARGETS} ${${PROJECT_NAME}_EXPORTED_TARGETS})
+add_dependencies(KinoBench_lib ${catkin_EXPORTED_TARGETS} ${${PROJECT_NAME}_EXPORTED_TARGETS})
 
  # Link libraries against required Catkin libraries
 target_link_libraries(RH_NBVP_lib ${catkin_LIBRARIES})
 target_link_libraries(KRH_NBVP_lib ${catkin_LIBRARIES})
 target_link_libraries(AEP_lib ${catkin_LIBRARIES})
 target_link_libraries(KAEP_lib ${catkin_LIBRARIES})
+target_link_libraries(KinoBench_lib ${catkin_LIBRARIES})
 
  # Add executables
 add_executable(RH_NBVP src/RH_NBVP/RH_NBVP_node.cpp)
 add_executable(KRH_NBVP src/KRH_NBVP/KRH_NBVP_node.cpp)
 add_executable(AEP src/AEP/AEP_node.cpp)
 add_executable(KAEP src/KAEP/KAEP_node.cpp)
+add_executable(KinoBench src/KinoBench/KinoBench_node.cpp)
 add_executable(eval_voxblox_node src/eval_voxblox/eval_voxblox_node.cpp)
 
  # Link executable against required libraries
@@ -112,6 +121,7 @@ target_link_libraries(RH_NBVP ${catkin_LIBRARIES} RH_NBVP_lib)
 target_link_libraries(KRH_NBVP ${catkin_LIBRARIES} KRH_NBVP_lib)
 target_link_libraries(AEP ${catkin_LIBRARIES} AEP_lib)
 target_link_libraries(KAEP ${catkin_LIBRARIES} KAEP_lib)
+target_link_libraries(KinoBench ${catkin_LIBRARIES} KinoBench_lib)
 target_link_libraries(eval_voxblox_node ${catkin_LIBRARIES})
 
  ## --------------------------------------------------------------

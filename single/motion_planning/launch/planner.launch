@@ -1,9 +1,9 @@
 <launch>
-  <!-- Planner (aep | rhnbvp | kaep | krhnbvp) -->
+  <!-- Planner (aep | rhnbvp | kaep | krhnbvp | kinobench, the tracking bench) -->
   <arg name="planner" default="aep" />
-  <arg name="name" default="$(eval {'aep':'AEP','rhnbvp':'RH_NBVP','kaep':'KAEP','krhnbvp':'KRH_NBVP'}[arg('planner')])" />
+  <arg name="name" default="$(eval {'aep':'AEP','rhnbvp':'RH_NBVP','kaep':'KAEP','krhnbvp':'KRH_NBVP','kinobench':'KinoBench'}[arg('planner')])" />
   <arg name="aep_family" default="$(eval arg('planner') in ('aep','kaep'))" />
-  <arg name="kinodynamic" default="$(eval arg('planner') in ('kaep','krhnbvp'))" />
+  <arg name="kinodynamic" default="$(eval arg('planner') in ('kaep','krhnbvp','kinobench'))" />
   <arg name="sweepable" default="$(eval arg('planner') in ('aep','rhnbvp'))" />
 
   <!-- Experiment Sweep -->

@@ -25,7 +25,7 @@ nothing in the repo.
 | field | values | meaning |
 |-------|--------|---------|
 | `WORLD` | `school` \| `police` \| `warehouse` \| `multistory` \| `big_maze` \| `maze` | world, spawn and regions from `uav_gazebo_environments/config/<world>.yaml`, plus the per-world planner tables in `run_campaign.sh` |
-| `PLANNER` | `aep` \| `nbvp` \| `kaep` \| `krhnbvp` | planner launched by `planner.launch` |
+| `PLANNER` | `aep` \| `nbvp` \| `kaep` \| `krhnbvp` \| `kinobench` | planner launched by `planner.launch` (`kinobench` is the tracking bench) |
 | `N` | int | target **good** runs per condition (supervise tops up to this) |
 | `T` | seconds | wall-clock kill per run, empty = world time limit + 50 s |
 | `EARLY_STOP` | `true` \| `false` | stop ~`GRACE` s after the planner self-terminates, pad the coverage curve |
@@ -63,6 +63,8 @@ nothing in the repo.
 |------|--------------|
 | `aep_smoke.conf`, `nbvp_smoke.conf` | one short run, pipeline check |
 | `kaep_smoke.conf` | one short KAEP marginal run, kinodynamic planner and voxblox raycaster check |
+| `krh_nbvp_smoke.conf` | one short KRH-NBVP run, kinodynamic receding-horizon planner check |
+| `kino_bench.conf` | the tracking bench (`KinoBench`): seeded kinodynamic edge sets flown through the planners' reference path west of the school, for `tracking_metrics.py` |
 | `aep_fused_full.conf`, `aep_split_full.conf` | one full AEP marginal school exploration, fused or ancestor-parallel, benchmark off, to compare planning time |
 | `aep_fused_check.conf`, `aep_split_check.conf` | one short AEP marginal run, fused or ancestor-parallel, each batch checked against the per-node reference (`[bench_batch_check]` in rosout) |
 | `aep_rrtstar_smoke.conf`, `nbvp_rrtstar_smoke.conf` | one short school run per gain with the RRT* local tree, each replan checked against a fresh whole-tree evaluation (`[rescore_check]` in rosout) |

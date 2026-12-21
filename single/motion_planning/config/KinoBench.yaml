@@ -1,0 +1,29 @@
+frame_id: "world_origin"
+
+timer_main:
+  rate: 10.0 # [Hz]
+
+uav_parameters:
+  max_vel: 1.0           # [m/s]
+  max_accel: 1.0         # [m/s^2]
+  max_heading_vel: 2.0   # [rad/s]
+  max_heading_accel: 2.0 # [rad/s^2]
+
+bench:
+  seed: 1
+  step_size: 2.0      # [m] as KAEP and KRH_NBVP, for the replan trigger
+  random_edges: 20
+  plan_delay_min: 0.3 # [s] stands in for the planning time
+  plan_delay_max: 1.0 # [s]
+  start:              # west of the school (its walls start at x = -17), facing away from it
+    x: -22.0
+    y: 0.0
+    altitude: 12.0
+    heading: 3.14159
+  box:                # every bench edge stays inside, else it brakes
+    min_x: -48.0
+    max_x: -19.0
+    min_y: -15.0
+    max_y: 15.0
+    min_z: 6.0
+    max_z: 18.0

@@ -186,13 +186,14 @@ set_world(){
 }
 
 # ---- Planner Switch ----
-# Set the planner, arg aep | nbvp | kaep | krhnbvp
+# Set the planner, arg aep | nbvp | kaep | krhnbvp | kinobench
 set_planner(){
   case "$1" in
-    aep)     export PLANNER_KIND=aep ;;
-    nbvp)    export PLANNER_KIND=rhnbvp ;;
-    kaep)    export PLANNER_KIND=kaep ;;
-    krhnbvp) export PLANNER_KIND=krhnbvp ;;
+    aep)       export PLANNER_KIND=aep ;;
+    nbvp)      export PLANNER_KIND=rhnbvp ;;
+    kaep)      export PLANNER_KIND=kaep ;;
+    krhnbvp)   export PLANNER_KIND=krhnbvp ;;
+    kinobench) export PLANNER_KIND=kinobench ;;
     *) die "unknown planner '$1'";;
   esac
   log "planner -> $PLANNER_KIND"
@@ -229,7 +230,7 @@ preflight(){
   [ "$PLANNER_ENV" = "$w" ]                          || die "environment is '$PLANNER_ENV' not '$w'"
   [ "$PLANNER_WORLD_FILE" = "$(env_value "$w" world)" ] || die "world file is '$PLANNER_WORLD_FILE' not $w"
   [ "$PLANNER_SPAWN" = "$(env_value "$w" spawn)" ]      || die "spawn is '$PLANNER_SPAWN' not $w"
-  case "$p" in aep) kind=aep;; nbvp) kind=rhnbvp;; kaep) kind=kaep;; krhnbvp) kind=krhnbvp;; esac
+  case "$p" in aep) kind=aep;; nbvp) kind=rhnbvp;; kaep) kind=kaep;; krhnbvp) kind=krhnbvp;; kinobench) kind=kinobench;; esac
   [ "$PLANNER_KIND" = "$kind" ]                      || die "planner is '$PLANNER_KIND' not '$kind'"
   log "PREFLIGHT OK, $w / $p"
 }

@@ -1,0 +1,18 @@
+### DRY-RUN — editing temp copies in <TMPD>, no launches, no real writes ###
+==========================================================
+[TIME] CAMPAIGN kino_bench.conf: world=school planner=kinobench N=1 T=600s voxel=0.2m early_stop=true
+[TIME] conditions: 1  keep=multi_series_kino_bench
+==========================================================
+[TIME] world -> school (grass_plane_school.world, spawn -22 0 0.5 0, uav_radius=1.5, AEP N=50/300, RH_NBVP N=50/300)
+[TIME] planner -> kinobench
+[TIME] RH_NBVP optimize_yaw=true N_max=250 N_term=500 step=2.0 fixed_step=false objective=expdecay horizon=1
+[TIME] PREFLIGHT OK, school / kinobench
+[TIME] ===== KINO_BENCH START (target N=1 x 600s, early_stop=true, spec=KINO_BENCH:false:true:gpu:false:false) =====
+       DRY: AEP_EARLY_STOP=true AEP_EARLY_STOP_GRACE=10 \
+            supervise "KINO_BENCH" "1" "600" "KINO_BENCH:false:true:gpu:false:false"
+[TIME] === EVAL stage-1 per label (school GT=school eval_mode=gt evaluate=true evaluate_volume=false) ===
+       DRY: eval stage-1 KINO_BENCH (target_directory=data/KINO_BENCH gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-2 multi_series series_labels=KINO_BENCH eval_mode=gt evaluate=true evaluate_volume=false -> mv multi_series_evaluation -> multi_series_kino_bench
+
+### DRY-RUN diffs (temp copies vs repo) ###
+[TIME] === CAMPAIGN DONE — summary at <TMPD>/DECISION_SUMMARY_KINO_BENCH.txt ===
