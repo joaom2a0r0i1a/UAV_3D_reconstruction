@@ -218,6 +218,15 @@ void KAEP::planStep() {
             return;
         }
         ROS_INFO("[KAEP]: Planning Trajectory to Global Frontiers");
+        const double now = ros::Time::now().toSec();
+        const double to_root = timeline_.timeToRoot(now);
+        if (std::isfinite(to_root) && to_root < replan_time_left_ && !timeline_.holdingEnd()) {
+            const kino_rrt_star::Node root = timeline_.advanceRoot(now, replan_time_left_);
+            ROS_INFO("[KAEP]: Global tree root moved along the sent reference from %.2f s to %.2f s ahead", to_root, timeline_.timeToRoot(now));
+            next_start = root.point;
+            next_start_velocity_ = root.velocity;
+            next_start_heading_rate_ = root.heading_rate;
+        }
         KinoRRTStar.clearKDTree();
         clearMarkers();
         globalPlanner(GlobalFrontiers, best_global_trajectory);
@@ -943,7 +952,6 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 retreat_reference.reference = *current_waypoint_;
                 pub_reference.publish(retreat_reference.reference);
                 pub_initial_reference.publish(retreat_reference);
-                planner_helpers::visualize_kino_edge(pub_markers, frame_id, ns, nullptr, "coast_tail", 0, 0.0, 0.9, 0.0, 0.12, 0.0);
                 timeline_.reset();
                 goto_active_ = true;
 
@@ -1015,19 +1023,8 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                     tail.push_back(edge->get());
                 }
             }
-            double tail_sec = 0.0;
-            for (const kino_rrt_star::Trajectory* edge : tail) {
-                tail_sec += edge->TrajectoryPoints.size() * kino_rrt_star::kDt;
-            }
-            std::unique_ptr<kino_rrt_star::Trajectory> coast;
-            if (tail_sec < kino_reference::kTailMaxSec) {
-                const kino_rrt_star::Node& tail_end = tail.empty() ? *target_trajectory->TrajectoryPoints.back() : *tail.back()->TrajectoryPoints.back();
-                coast = kino_reference::coastEdge(KinoRRTStar, tail_end, max_horizontal_velocity, max_vertical_velocity, max_heading_velocity, max_heading_accel, kino_reference::kTailMaxSec - tail_sec);
-                tail.push_back(coast.get());
-            }
             const auto esdf = voxblox_server_.getEsdfMapPtr();
             const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safe_tail = kino_reference::safeTail(tail, [&esdf](const Eigen::Vector3d& position, double* distance) { return esdf && esdf->getDistanceAtPosition(position, distance); }, uav_radius, optimistic_edges_);
-            planner_helpers::visualize_kino_edge(pub_markers, frame_id, ns, coast && safe_tail.size() == tail.size() ? safe_tail.back().get() : nullptr, "coast_tail", 0, 0.0, 0.9, 0.0, 0.12, 0.0);
             std::vector<const kino_rrt_star::Trajectory*> sent_tail;
             size_t tail_states = 0;
             for (const auto& edge : safe_tail) {

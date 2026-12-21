@@ -67,9 +67,6 @@ constexpr double kTreeEdgeWidth = 0.1;
 std_msgs::ColorRGBA scoreColor(double score, double max_score);
 void visualize_kino_tree(ros::Publisher& pub_markers, const std::string& frame_id, const std::string& ns,
                          const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>>& edges);
-void visualize_kino_edge(ros::Publisher& pub_markers, const std::string& frame_id, const std::string& ns,
-                         const kino_rrt_star::Trajectory* edge, const std::string& marker_ns, int id,
-                         float r, float g, float b, double width, double lifetime);
 void publishStatus(ros::Publisher& pub_status, const std::string& planner, const std::string& scope,
                    const std::string& mode, const mrs_msgs::Reference* target);
 

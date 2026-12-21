@@ -376,39 +376,6 @@ std_msgs::ColorRGBA scoreColor(double score, double max_score) {
     return color;
 }
 
-void visualize_kino_edge(ros::Publisher& pub_markers, const std::string& frame_id, const std::string& ns,
-                         const kino_rrt_star::Trajectory* edge, const std::string& marker_ns, int id,
-                         float r, float g, float b, double width, double lifetime) {
-    visualization_msgs::Marker marker;
-    marker.header.stamp = ros::Time::now();
-    marker.header.frame_id = ns + "/" + frame_id;
-    marker.ns = marker_ns;
-    marker.id = id;
-    if (!edge || edge->TrajectoryPoints.empty()) {
-        marker.action = visualization_msgs::Marker::DELETE;
-        pub_markers.publish(marker);
-        return;
-    }
-    marker.type = visualization_msgs::Marker::POINTS;
-    marker.action = visualization_msgs::Marker::ADD;
-    marker.pose.orientation.w = 1.0;
-    marker.scale.x = width;
-    marker.scale.y = width;
-    marker.color.r = r;
-    marker.color.g = g;
-    marker.color.b = b;
-    marker.color.a = 1.0;
-    marker.lifetime = ros::Duration(lifetime);
-    for (const auto& node : edge->TrajectoryPoints) {
-        geometry_msgs::Point p;
-        p.x = node->point[0];
-        p.y = node->point[1];
-        p.z = node->point[2];
-        marker.points.push_back(p);
-    }
-    pub_markers.publish(marker);
-}
-
 void publishStatus(ros::Publisher& pub_status, const std::string& planner, const std::string& scope,
                    const std::string& mode, const mrs_msgs::Reference* target) {
     std_msgs::String status;
