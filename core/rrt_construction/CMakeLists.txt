@@ -49,6 +49,9 @@ add_library(tree_construction
 add_dependencies(tree_construction ${catkin_EXPORTED_TARGETS} ${${PROJECT_NAME}_EXPORTED_TARGETS})
 target_link_libraries(tree_construction ${catkin_LIBRARIES})
 
+add_executable(kino_checks test/kino_checks.cpp)
+target_link_libraries(kino_checks tree_construction pthread)
+
  ## --------------------------------------------------------------
  ## |                           Install                          |
  ## --------------------------------------------------------------
