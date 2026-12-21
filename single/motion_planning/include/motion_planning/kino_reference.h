@@ -35,6 +35,8 @@ std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safeTail(const std::vect
 double timeLeft(const mrs_msgs::TrackerStatus& status, double dt);
 
 constexpr double kMinSpliceLeadSec = 0.2;
+constexpr double kOverrunGrowth = 1.25;
+constexpr double kStoppedSpeedMps = 0.1;
 
 struct TailEnd {
     int index;
@@ -58,7 +60,9 @@ class Timeline {
     double timeToRoot(double now) const;
     bool due(double now, double lead) const;
     kino_rrt_star::Node advanceRoot(double now, double lead);
+    kino_rrt_star::Node holdEnd();
     bool holdingEnd() const;
+    bool stoppedAtEnd(double now, double uav_speed) const;
 
   private:
     kino_rrt_star::TimedReference sent_;

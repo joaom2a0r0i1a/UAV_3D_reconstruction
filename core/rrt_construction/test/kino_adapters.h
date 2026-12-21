@@ -51,8 +51,8 @@ inline std::unique_ptr<Traj> steerEdgeDefaultDuration(kino_rrt_star& lib, Traj* 
     return edge;
 }
 
-inline bool collisionFree(const Traj* edge, const DistanceFn& distance_at, double uav_radius, bool optimistic) {
-    return kino_rrt_star::areStatesCollisionFree(edge, distance_at, uav_radius, optimistic);
+inline bool collisionFree(const Traj* edge, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges) {
+    return kino_rrt_star::areStatesCollisionFree(edge, distance_at, uav_radius, optimistic_edges);
 }
 
 inline double minTimeBound(const Eigen::Vector3d& displacement, const Limits& limits) {
@@ -72,7 +72,7 @@ inline std::unique_ptr<Traj> reinsert(kino_rrt_star& lib, const Traj* edge, Traj
 }
 
 inline TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& new_branch) {
-    return kino_rrt_star::buildReference(sent, now, new_branch);
+    return kino_rrt_star::buildReference(sent, now, new_branch, static_cast<int>(sent.points.size()) - 1);
 }
 
 inline TimedReference spliceReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& new_branch, int splice_index) {
@@ -85,4 +85,4 @@ inline TimedReference resampleReference(const TimedReference& reference, double 
 
 }
 
-#endif  // KINO_ADAPTERS_H
+#endif

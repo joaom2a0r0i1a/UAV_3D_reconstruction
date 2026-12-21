@@ -246,13 +246,13 @@ void kino_rrt_star::repropagate(const Trajectory* trajectory, Trajectory* newPar
     steer_trajectory(newParent, max_horizontal_velocity, max_vertical_velocity, trajectory->target_heading, accel, max_heading_velocity, max_heading_acceleration, newTrajectory, trajectory->TrajectoryPoints.size() * kDt);
 }
 
-bool kino_rrt_star::areStatesCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic) {
+bool kino_rrt_star::areStatesCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges) {
     double band_distance = 0.0;
     bool escaping = trajectory->parent && distance_at(trajectory->parent->TrajectoryPoints.back()->point.head<3>(), &band_distance) && band_distance < uav_radius;
     for (const auto& node : trajectory->TrajectoryPoints) {
         double distance = 0.0;
         if (!distance_at(node->point.head<3>(), &distance)) {
-            if (optimistic) {
+            if (optimistic_edges) {
                 continue;
             }
             return false;
@@ -275,15 +275,14 @@ kino_rrt_star::TimedReference kino_rrt_star::buildReference(const TimedReference
     reference.t0 = now;
     const int sent_size = static_cast<int>(sent.points.size());
     if (sent_size > 0) {
-        const int splice = (spliceIndex < 0 || spliceIndex >= sent_size) ? sent_size - 1 : spliceIndex;
-        const double splice_time = sent.t0 + splice * sent.dt;
-        int first = splice;
+        const double splice_time = sent.t0 + spliceIndex * sent.dt;
+        int first = spliceIndex;
         if (now <= splice_time) {
             first = std::max(0, static_cast<int>(std::floor((now - sent.t0) / sent.dt + kSampleIndexEps)));
-            first = std::min(first, splice);
+            first = std::min(first, spliceIndex);
             reference.t0 = sent.t0 + first * sent.dt;
         }
-        reference.points.assign(sent.points.begin() + first, sent.points.begin() + splice + 1);
+        reference.points.assign(sent.points.begin() + first, sent.points.begin() + spliceIndex + 1);
     }
     reference.points.insert(reference.points.end(), newBranch.begin(), newBranch.end());
     for (size_t i = 1; i < reference.points.size(); ++i) {

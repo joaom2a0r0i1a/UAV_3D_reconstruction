@@ -134,7 +134,6 @@ class kino_rrt_star {
         std::vector<Eigen::Vector4d> points;
     };
 
-    /// cost1 is RA-L Eq. 4 with v_max = |chord| / minTimeBound(chord).
     void steer_trajectory(Trajectory* fromTrajectory, double max_horizontal_velocity, double max_vertical_velocity, double target_heading, Eigen::Vector3d& accel, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory, double duration = kDefaultEdgeDuration);
 
     void steer_trajectory_linear(Trajectory* fromTrajectory, double max_horizontal_velocity, double max_vertical_velocity, Eigen::Vector3d& accel, std::unique_ptr<Trajectory>& newTrajectory, double duration = kDefaultEdgeDuration);
@@ -147,11 +146,9 @@ class kino_rrt_star {
 
     void repropagate(const Trajectory* trajectory, Trajectory* newParent, double max_horizontal_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory);
 
-    /// An edge starting inside uav_radius passes while its distance does not decrease; unknown states pass only when optimistic.
-    static bool areStatesCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic);
+    static bool areStatesCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges);
 
-    /// Unflown points of sent up to spliceIndex (the last point when negative), then newBranch.
-    static TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch, int spliceIndex = -1);
+    static TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch, int spliceIndex);
 
     // external(mrs_uav_trackers): the tracker restarts its clock at the first point, so a reference sent at t starts at t.
     static TimedReference resampleReference(const TimedReference& reference, double t);
@@ -173,4 +170,4 @@ class kino_rrt_star {
     long edge_states_ = 0;
 };
 
-#endif  // KINO_RRT_STAR_H
+#endif

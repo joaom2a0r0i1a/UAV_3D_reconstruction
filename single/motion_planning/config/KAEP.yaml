@@ -44,7 +44,7 @@ path:
   global_lambda2: 0.05         # (tuning factor)
   max_acceleration_iterations: 3
   edge_duration: 2.0           # [s]
-  optimistic_iterations: -1    # -1: all replans
+  optimistic_iterations: 5
   replan_time_left: 1.6        # [s]
   recovery_enabled: true       # in-planner backtrack on | off
   recovery_boxed_deadline: 4.0 # [s]

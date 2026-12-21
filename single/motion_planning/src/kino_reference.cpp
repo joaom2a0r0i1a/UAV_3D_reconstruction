@@ -158,6 +158,10 @@ kino_rrt_star::Node Timeline::advanceRoot(double now, double lead) {
             return node;
         }
     }
+    return holdEnd();
+}
+
+kino_rrt_star::Node Timeline::holdEnd() {
     root_index_ = static_cast<int>(sent_.points.size()) - 1;
     tail_ends_.clear();
     holding_end_ = true;
@@ -166,6 +170,10 @@ kino_rrt_star::Node Timeline::advanceRoot(double now, double lead) {
 
 bool Timeline::holdingEnd() const {
     return holding_end_;
+}
+
+bool Timeline::stoppedAtEnd(double now, double uav_speed) const {
+    return !sent_.points.empty() && now >= sent_.t0 + (static_cast<int>(sent_.points.size()) - 1) * sent_.dt && uav_speed < kStoppedSpeedMps;
 }
 
 bool Timeline::loaded(const mrs_msgs::TrackerStatus& status, const ros::Time& now) const {

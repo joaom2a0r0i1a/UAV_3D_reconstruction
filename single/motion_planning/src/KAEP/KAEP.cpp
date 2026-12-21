@@ -117,8 +117,12 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     shopts.queue_size         = 10;
     shopts.transport_hints    = ros::TransportHints().tcpNoDelay();
 
-    sub_uav_state = mrs_lib::SubscribeHandler<mrs_msgs::UavState>(shopts, "uav_state_in", &KAEP::callbackUavState, this);
     sub_control_manager_diag = mrs_lib::SubscribeHandler<mrs_msgs::ControlManagerDiagnostics>(shopts, "control_manager_diag_in", &KAEP::callbackControlManagerDiag, this);
+    nh_uav_state_ = nh_private_;
+    nh_uav_state_.setCallbackQueue(&uav_state_queue_);
+    mrs_lib::SubscribeHandlerOptions shopts_uav_state = shopts;
+    shopts_uav_state.nh = nh_uav_state_;
+    sub_uav_state = mrs_lib::SubscribeHandler<mrs_msgs::UavState>(shopts_uav_state, "uav_state_in", &KAEP::callbackUavState, this);
 
     /* Service Servers */
     ss_start = nh_private_.advertiseService("start_in", &KAEP::callbackStart, this);
@@ -174,6 +178,11 @@ void KAEP::GetTransformation() {
 
 void KAEP::planStep() {
     localPlanner();
+    if (restart_from_rest_) {
+        restart_from_rest_ = false;
+        next_start = timeline_.holdEnd().point;
+        localPlanner();
+    }
     if (goto_global_planning) {
         // Clear variables from possible previous iterations
         best_global_trajectory = nullptr;
@@ -255,12 +264,22 @@ void KAEP::localPlanner() {
     collision_id_counter_ = 0;
     int expanded_num_nodes = 0;
     ros::WallTime plan_start_ = ros::WallTime::now();
+    const bool moving_root = !reset_velocity && root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
     while (j < N_max || best_score_ <= g_zero) {
+        uav_state_queue_.callAvailable(ros::WallDuration(0.0));
+        if (moving_root && timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm())) {
+            ROS_WARN("[KAEP]: UAV stopped at the sent reference end after %.1fs (tree=%d); rebuilding the tree from rest", (ros::WallTime::now() - plan_start_).toSec(), j);
+            reset_velocity = true;
+            restart_from_rest_ = true;
+            best_branch.clear();
+            return;
+        }
+
         // Backtrack When Stuck
         const double plan_elapsed = (ros::WallTime::now() - plan_start_).toSec();
         const bool boxed_in  = plan_elapsed > recovery_boxed_deadline_ && j < recovery_min_tree_;
         const bool timed_out = plan_elapsed > recovery_timeout_;
-        if (recovery_enabled_ && (boxed_in || timed_out)) {
+        if (recovery_enabled_ && !moving_root && (boxed_in || timed_out)) {
             if (!executed_path_.empty()) {
                 executed_path_.pop_back();
             }
@@ -798,6 +817,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
 
     /* prerequsities //{ */
 
+    uav_state_queue_.callAvailable(ros::WallDuration(0.0));
     const bool got_control_manager_diag = sub_control_manager_diag.hasMsg() && (ros::Time::now() - sub_control_manager_diag.lastMsgTime()).toSec() < 2.0;
     const bool got_uav_state = sub_uav_state.hasMsg() && (ros::Time::now() - sub_uav_state.lastMsgTime()).toSec() < 2.0;
 
@@ -846,7 +866,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
             break;
         }
         case STATE_PLANNING: {
-            optimistic_edges_ = optimistic_iterations_ < 0 || iteration_ < optimistic_iterations_;
+            optimistic_edges_ = iteration_ < optimistic_iterations_;
             retreating_ = false;
             const double plan_start = ros::Time::now().toSec();
             {
@@ -900,7 +920,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
             const double to_root = timeline_.timeToRoot(plan_done);
             if (std::isfinite(to_root) && to_root < kino_reference::kMinSpliceLeadSec && !timeline_.holdingEnd()) {
                 best_branch.clear();
-                const kino_rrt_star::Node root = timeline_.advanceRoot(plan_done, std::max(replan_time_left_, plan_done - plan_start + kino_reference::kMinSpliceLeadSec));
+                const kino_rrt_star::Node root = timeline_.advanceRoot(plan_done, std::max(replan_time_left_, kino_reference::kOverrunGrowth * (plan_done - plan_start) + kino_reference::kMinSpliceLeadSec));
                 ROS_WARN("[KAEP]: Plan finished %.2f s before its root; root moved along the sent reference to %.2f s ahead", to_root, timeline_.timeToRoot(plan_done));
                 next_start = root.point;
                 next_start_velocity_ = root.velocity;

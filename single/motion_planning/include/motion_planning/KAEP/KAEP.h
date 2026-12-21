@@ -2,6 +2,7 @@
 #define KAEP_H
 
 #include <ros/ros.h>
+#include <ros/callback_queue.h>
 #include <visualization_msgs/Marker.h>
 #include <std_msgs/Bool.h>
 #include <std_srvs/Trigger.h>
@@ -194,6 +195,7 @@ class KAEP {
     // Retreat Along Flown Path
     std::vector<Eigen::Vector4d> executed_path_;
     bool retreating_ = false;
+    bool restart_from_rest_ = false;
 
     // UAV variables
     bool is_initialized = false;
@@ -223,6 +225,8 @@ class KAEP {
 
     // Subscribers
     mrs_lib::SubscribeHandler<mrs_msgs::ControlManagerDiagnostics> sub_control_manager_diag;
+    ros::CallbackQueue uav_state_queue_;
+    ros::NodeHandle nh_uav_state_;
     mrs_lib::SubscribeHandler<mrs_msgs::UavState> sub_uav_state;
 
     // Publishers
