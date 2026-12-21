@@ -50,7 +50,7 @@ std::unique_ptr<kino_rrt_star::Trajectory> coastEdge(kino_rrt_star& lib, const k
     return edge;
 }
 
-std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safeTail(const std::vector<const kino_rrt_star::Trajectory*>& tail, const kino_rrt_star::DistanceFn& distance_at, double uav_radius) {
+std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safeTail(const std::vector<const kino_rrt_star::Trajectory*>& tail, const kino_rrt_star::DistanceFn& distance_at, double uav_radius, bool optimistic) {
     const int max_states = static_cast<int>(std::lround(kTailMaxSec / kino_rrt_star::kDt));
     std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safe;
     int states = 0;
@@ -64,7 +64,7 @@ std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safeTail(const std::vect
         for (const auto& node : edge->TrajectoryPoints) {
             double distance = 0.0;
             const bool known = distance_at(node->point.head<3>(), &distance);
-            if (states >= max_states || (known && distance < uav_radius)) {
+            if (states >= max_states || (known && distance < uav_radius) || (!known && !optimistic)) {
                 stop = true;
                 break;
             }

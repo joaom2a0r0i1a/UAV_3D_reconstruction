@@ -182,15 +182,19 @@ void KAEP::GetTransformation() {
 }
 
 void KAEP::planStep() {
-    plan_scope_ = "local";
-    publishStatus(reset_velocity ? "plan" : "replan");
-    localPlanner();
-    if (restart_from_rest_) {
-        restart_from_rest_ = false;
-        next_start = timeline_.holdEnd().point;
+    if (!goto_global_planning) {
+        plan_scope_ = "local";
+        publishStatus(reset_velocity ? "plan" : "replan");
         localPlanner();
+        if (restart_from_rest_) {
+            restart_from_rest_ = false;
+            next_start = timeline_.holdEnd().point;
+            localPlanner();
+        }
     }
     if (goto_global_planning) {
+        plan_scope_ = "global";
+        publishStatus(reset_velocity ? "plan" : "replan");
         // Clear variables from possible previous iterations
         best_global_trajectory = nullptr;
         GlobalFrontiers.clear();
@@ -214,12 +218,13 @@ void KAEP::planStep() {
             return;
         }
         ROS_INFO("[KAEP]: Planning Trajectory to Global Frontiers");
+        KinoRRTStar.clearKDTree();
+        clearMarkers();
         globalPlanner(GlobalFrontiers, best_global_trajectory);
         if (retreating_) {
             return;
         }
         next_best_trajectory = best_global_trajectory;
-        goto_global_planning = false;
     }
 }
 
@@ -428,8 +433,6 @@ void KAEP::localPlanner() {
 
         if (j > N_termination) {
             ROS_INFO("[KAEP]: Going to Global Planning");
-            plan_scope_ = "global";
-            publishStatus(reset_velocity ? "plan" : "replan");
             KinoRRTStar.clearKDTree();
             best_branch.clear();
             clearMarkers();
@@ -585,8 +588,8 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
 
     ROS_INFO("[KAEP]: Global Planner Ends");
 
-    getBestGlobalTrajectory(all_global_goals, best_global_trajectory);
     planner_helpers::visualize_kino_tree(pub_markers, frame_id, ns, KinoRRTStar.trajectories());
+    getBestGlobalTrajectory(all_global_goals, best_global_trajectory);
     all_global_goals.clear();
 }
 
@@ -1006,7 +1009,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 tail.push_back(coast.get());
             }
             const auto esdf = voxblox_server_.getEsdfMapPtr();
-            const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safe_tail = kino_reference::safeTail(tail, [&esdf](const Eigen::Vector3d& position, double* distance) { return esdf && esdf->getDistanceAtPosition(position, distance); }, uav_radius);
+            const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safe_tail = kino_reference::safeTail(tail, [&esdf](const Eigen::Vector3d& position, double* distance) { return esdf && esdf->getDistanceAtPosition(position, distance); }, uav_radius, optimistic_edges_);
             planner_helpers::visualize_kino_edge(pub_markers, frame_id, ns, coast && safe_tail.size() == tail.size() ? safe_tail.back().get() : nullptr, "coast_tail", 0, 0.0, 0.9, 0.0, 0.12, 0.0);
             std::vector<const kino_rrt_star::Trajectory*> sent_tail;
             size_t tail_states = 0;
@@ -1027,6 +1030,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 return;
             }
             timeline_.sent(timed_reference, control_manager_diag.tracker_status, ros::Time::now());
+            goto_global_planning = false;
             kino_reference::logSend(timed_reference, branch.size(), tail_states, "KAEP");
             next_start_velocity_ = branch_end.velocity;
             next_start_heading_rate_ = branch_end.heading_rate;

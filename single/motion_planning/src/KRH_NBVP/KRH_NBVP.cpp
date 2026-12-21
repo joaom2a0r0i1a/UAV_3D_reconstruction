@@ -704,7 +704,7 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
                 tail.push_back(coast.get());
             }
             const auto esdf = voxblox_server_.getEsdfMapPtr();
-            const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safe_tail = kino_reference::safeTail(tail, [&esdf](const Eigen::Vector3d& position, double* distance) { return esdf && esdf->getDistanceAtPosition(position, distance); }, uav_radius);
+            const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safe_tail = kino_reference::safeTail(tail, [&esdf](const Eigen::Vector3d& position, double* distance) { return esdf && esdf->getDistanceAtPosition(position, distance); }, uav_radius, optimistic_edges_);
             planner_helpers::visualize_kino_edge(pub_markers, frame_id, ns, coast && safe_tail.size() == tail.size() ? safe_tail.back().get() : nullptr, "coast_tail", 0, 0.0, 0.9, 0.0, 0.12, 0.0);
             std::vector<const kino_rrt_star::Trajectory*> sent_tail;
             size_t tail_states = 0;

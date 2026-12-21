@@ -30,7 +30,7 @@ constexpr double kMinTailSec = 2.0;
 
 std::unique_ptr<kino_rrt_star::Trajectory> coastEdge(kino_rrt_star& lib, const kino_rrt_star::Node& from, double max_horizontal_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, double duration);
 
-std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safeTail(const std::vector<const kino_rrt_star::Trajectory*>& tail, const kino_rrt_star::DistanceFn& distance_at, double uav_radius);
+std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safeTail(const std::vector<const kino_rrt_star::Trajectory*>& tail, const kino_rrt_star::DistanceFn& distance_at, double uav_radius, bool optimistic);
 
 double timeLeft(const mrs_msgs::TrackerStatus& status, double dt);
 
