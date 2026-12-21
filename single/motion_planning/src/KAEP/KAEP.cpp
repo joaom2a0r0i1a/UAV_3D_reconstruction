@@ -39,6 +39,7 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     // RRT* Tree (global Planning)
     param_loader.loadParam("global_planning/N_min_nodes", N_min_nodes);
     param_loader.loadParam("global_planning/global_max_acceleration_iterations", global_max_accel_iterations);
+    param_loader.loadParam("global_planning/img_enabled", img_enabled_, true);
 
     // Camera
     param_loader.loadParam("camera/h_fov", horizontal_fov);
@@ -205,8 +206,10 @@ void KAEP::planStep() {
         while (GlobalFrontiers.size() == 0 && g_zero != 0.0) {
             getGlobalFrontiers(GlobalFrontiers);
             if (GlobalFrontiers.size() == 0) {
+                if (!img_enabled_) {
+                    break;
+                }
                 g_zero = g_zero / 2;
-                // Ignore any gain smaller than 0.1
                 if (g_zero < 0.5) {
                     g_zero = 0.0;
                 }

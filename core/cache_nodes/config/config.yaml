@@ -1,5 +1,5 @@
 local_planning:
-  g_zero: 5.0
+  g_zero: 0.5
   yaw_samples: 15
   dedup_radius: 0.2 # [m]
 

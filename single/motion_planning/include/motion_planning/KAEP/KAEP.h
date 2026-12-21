@@ -147,6 +147,7 @@ class KAEP {
     // RRT* Parameters
     int N_min_nodes;
     int global_max_accel_iterations;
+    bool img_enabled_;
     bool goto_global_planning;
 
     // Timer Parameters

@@ -27,6 +27,7 @@ local_planning:
 global_planning:
   N_min_nodes: 150
   global_max_acceleration_iterations: 2
+  img_enabled: true # g_zero halving to 0.5 on | off
 
 camera:
   frame_id: "rgbd_front_pitched/aligned_depth_to_color"
