@@ -23,11 +23,6 @@
 #include <string>
 #include <vector>
 
-/// Tracking bench: flies a fixed, seeded set of kinodynamic edges through the planners' reference path
-/// (kino_reference) with the planner node's interface (start and stop services, simulation_ready), and logs every
-/// edge it sends. Each edge is steered from the planned end state of the one before, so the edge set does not depend
-/// on the flight (from rest only after a held trajectory). It climbs to bench/start (x, y, altitude, heading)
-/// first; every edge must stay inside bench/box, else it brakes.
 class KinoBench {
   public:
     KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private);

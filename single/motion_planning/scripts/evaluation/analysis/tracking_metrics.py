@@ -5,33 +5,7 @@ Usage (in noetic_ws, rosbag needed):
   tracking_metrics.py switches RUN [RUN ...]   the three replan-switch checks per run; exit 1 when one fails
   tracking_metrics.py report RUN [RUN ...]     the baseline report per run (markdown); exit 1 on an empty section
 
-RUN is a run folder, data/<label>/YYYYMMDD_HHMMSS; its bag is data/<label>/tmp_bags/<name>.bag, named in data_log.txt.
-
-Sources in the bag:
-  planned    <ns>/sent_trajectory_out (mrs_msgs/TrajectoryReference, published by the planner after MRS accepted it).
-             Point i of a trajectory is planned for header.stamp + i * dt. A trajectory is active from the time it
-             was published until the next one is published; after its last point the plan holds that point.
-  commanded  <ns>/control_manager/tracker_cmd (the MPC tracker's state)
-  reference  <ns>/control_manager/mpc_tracker/current_trajectory_point (the trajectory sample the tracker is at, each
-             sample taken at the time it first appears)
-  flown      <ns>/estimation_manager/uav_state
-  map        <ns>/voxblox_node/mesh (every block's latest mesh, vertices decoded as voxblox_rviz_plugin does)
-  timing     /rosout lines of <ns>/planner_node: "Replan planning time X ms", "Edge generation X us per state"
-
-Switch checks, at every replan switch s (the publish time of every trajectory after the first), over [s - 1, s + 1]:
-  a  consecutive commanded positions never jump more than A_JUMP_M; every old point still unflown at s (planned
-     time >= s) is commanded within A_TIME_S of its planned time: the tracker's reference comes within A_DIST_M of
-     the point at a time within A_TIME_S of its planned time (where the plan is slower than A_SLOW_MPS, at its
-     planned time). The reference, not the MPC state, because the MPC leaves an infeasible plan (an acceleration
-     step, a speed at the MRS limit) by up to 0.54 s whether or not a switch happens there. Points planned after
-     the recorded reference ends (the run stopped at its time limit) are not judged, nor points after the root the
-     planner logged for the old trajectory ("Sent root at planned time T"): they are its tentative tail, which a
-     send replaces by design. A run without root lines has every old point judged.
-  b  the commanded speed never drops more than B_DROP_MPS below the slowest planned speed from B_LAG_S before to
-     B_ANTICIPATION_S after the same time, so a plan that slows within the MPC's reach is no drop: it lags an
-     acceleration step by up to B_LAG_S and starts braking for a planned stop up to B_ANTICIPATION_S ahead
-  c  the commanded heading changes at most C_HEADING_RAD per C_STEP_S, wrap-aware (the MRS heading speed limit, which
-     the MPC itself overshoots by up to C_MPC_OVERSHOOT when it saturates, with no switch near: 0.2005 measured)
+RUN is a run folder, data/<label>/YYYYMMDD_HHMMSS. Checks and sources: docs/system/planner-and-gain.md.
 """
 import math
 import os

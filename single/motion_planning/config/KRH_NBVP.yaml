@@ -13,7 +13,7 @@ uav_parameters:
   max_accel: 1.0         # [m/s^2]
   max_heading_vel: 2.0   # [rad/s]
   max_heading_accel: 2.0 # [rad/s^2]
-  max_vertical_vel: 1.0  # [m/s] up and down, as MRS (the speed limit is a cylinder)
+  max_vertical_vel: 1.0  # [m/s]
 
 rrt:
   N_max: 50
@@ -36,9 +36,9 @@ path:
   lambda: 0.2                  # (tuning factor)
   lambda2: 0.5                 # (tuning factor)
   max_acceleration_iterations: 3
-  edge_duration: 2.0           # [s] states per edge = edge_duration / 0.1
-  optimistic_iterations: -1    # replans whose collision check lets unknown intermediate cells pass (-1: all, as the RA-L code checked the end state only; the end state must be known)
-  replan_time_left: 1.3        # [s] plan the next branch when the root (end of the committed edge) is this far ahead in planned time: 1 s MPC preview of the next edge's acceleration step + KRH-NBVP planning time p99 0.22 s + send; under one edge, so replans never chain
+  edge_duration: 2.0           # [s]
+  optimistic_iterations: -1    # -1: all replans
+  replan_time_left: 1.3        # [s]
   recovery_enabled: true       # in-planner backtrack on | off
   recovery_boxed_deadline: 4.0 # [s]
   recovery_min_tree: 10        # tree size still counted as boxed in

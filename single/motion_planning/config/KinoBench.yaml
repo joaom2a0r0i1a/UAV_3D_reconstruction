@@ -11,16 +11,16 @@ uav_parameters:
 
 bench:
   seed: 1
-  replan_time_left: 2.9 # [s] MPC braking onset 1.84 s (end_brake set) plus plan_delay_max, rounded up
+  replan_time_left: 2.9 # [s]
   random_edges: 20
-  plan_delay_min: 0.3 # [s] stands in for the planning time
+  plan_delay_min: 0.3 # [s]
   plan_delay_max: 1.0 # [s]
-  start:              # west of the school (its walls start at x = -17), facing away from it
+  start:
     x: -22.0
     y: 0.0
     altitude: 12.0
     heading: 3.14159
-  box:                # every bench edge stays inside, else it brakes
+  box:
     min_x: -48.0
     max_x: -19.0
     min_y: -15.0
