@@ -542,6 +542,9 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
         const bool g_boxed = gplan_elapsed > recovery_boxed_deadline_ && m < recovery_min_tree_;
         const bool g_timed = gplan_elapsed > recovery_timeout_;
         if (recovery_enabled_ && !moving_root && (g_boxed || g_timed)) {
+            for (size_t f = 0; f < GlobalFrontiers.size(); ++f) {
+                ROS_WARN("[KAEP]: Global frontier %zu/%zu at [%.2f, %.2f, %.2f] unreached after %.1fs", f + 1, GlobalFrontiers.size(), GlobalFrontiers[f][0], GlobalFrontiers[f][1], GlobalFrontiers[f][2], gplan_elapsed);
+            }
             if (!executed_path_.empty()) {
                 executed_path_.pop_back();
             }
