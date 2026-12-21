@@ -15,7 +15,15 @@ UNOBS = float(os.environ.get('UNOBS_PCT', '0.0'))
 TOPIC = '/uav1/estimation_manager/uav_state'
 DT = 0.2
 MATCH_S = 180.0
+EVAL_COLUMNS = 10
 # yapf: enable
+
+
+def evaluated(csv):
+    if not os.path.isfile(csv):
+        return False
+    with open(csv) as f:
+        return len(f.readline().split(',')) >= EVAL_COLUMNS
 
 
 def t95_of(csv):
@@ -23,7 +31,7 @@ def t95_of(csv):
     with open(csv) as f:
         rows = [r.strip().split(',') for r in f if r.strip()]
     data = [(float(r[1]), 1.0 - max((float(r[7]) - UNOBS) / (1.0 - UNOBS), 0.0) if MODE == 'gt' else float(r[9]))
-            for r in rows[2:] if len(r) >= 10 and r[1].replace('.', '', 1).isdigit()]
+            for r in rows[2:] if len(r) >= EVAL_COLUMNS and r[1].replace('.', '', 1).isdigit()]
     for i, (t, v) in enumerate(data):
         if v >= thr:
             if i == 0:
@@ -89,7 +97,11 @@ if __name__ == '__main__':
         t95s = []
         print_label_header(L)
         for r in runs:
-            t95 = t95_of(os.path.join(r, 'voxblox_data.csv'))
+            csv = os.path.join(r, 'voxblox_data.csv')
+            if not evaluated(csv):
+                print(f'  {os.path.basename(r)}: evaluation not run')
+                continue
+            t95 = t95_of(csv)
             if t95 is None:
                 print(f'  {os.path.basename(r)}: never reached {FRAC * 100:.0f}%')
                 continue
