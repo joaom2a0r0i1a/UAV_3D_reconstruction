@@ -13,7 +13,6 @@
 
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -58,11 +57,13 @@ class Timeline {
     bool loaded(const mrs_msgs::TrackerStatus& status, const ros::Time& now) const;
     double timeToRoot(double now) const;
     bool due(double now, double lead) const;
-    std::optional<kino_rrt_star::Node> advanceRoot(double now, double lead);
+    kino_rrt_star::Node advanceRoot(double now, double lead);
+    bool holdingEnd() const;
 
   private:
     kino_rrt_star::TimedReference sent_;
     int root_index_ = -1;
+    bool holding_end_ = false;
     std::vector<TailEnd> tail_ends_;
     int sent_length_ = 0;
     int sent_index_ = 0;

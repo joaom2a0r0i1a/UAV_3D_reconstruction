@@ -124,6 +124,7 @@ void Timeline::sent(const Send& send, const mrs_msgs::TrackerStatus& status, con
     sent_ = send.reference;
     root_index_ = send.root_index;
     tail_ends_ = send.tail_ends;
+    holding_end_ = false;
     sent_length_ = status.trajectory_length;
     sent_index_ = status.trajectory_idx;
     sent_at_ = when;
@@ -133,6 +134,7 @@ void Timeline::reset() {
     sent_ = kino_rrt_star::TimedReference();
     root_index_ = -1;
     tail_ends_.clear();
+    holding_end_ = false;
 }
 
 double Timeline::timeToRoot(double now) const {
@@ -147,7 +149,7 @@ bool Timeline::due(double now, double lead) const {
     return timeToRoot(now) <= lead || time_to_end <= lead + kMinTailSec;
 }
 
-std::optional<kino_rrt_star::Node> Timeline::advanceRoot(double now, double lead) {
+kino_rrt_star::Node Timeline::advanceRoot(double now, double lead) {
     for (size_t i = 0; i < tail_ends_.size(); ++i) {
         if (sent_.t0 + tail_ends_[i].index * sent_.dt - now >= lead) {
             root_index_ = tail_ends_[i].index;
@@ -156,7 +158,14 @@ std::optional<kino_rrt_star::Node> Timeline::advanceRoot(double now, double lead
             return node;
         }
     }
-    return std::nullopt;
+    root_index_ = static_cast<int>(sent_.points.size()) - 1;
+    tail_ends_.clear();
+    holding_end_ = true;
+    return kino_rrt_star::Node(sent_.points.back(), Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
+}
+
+bool Timeline::holdingEnd() const {
+    return holding_end_;
 }
 
 bool Timeline::loaded(const mrs_msgs::TrackerStatus& status, const ros::Time& now) const {

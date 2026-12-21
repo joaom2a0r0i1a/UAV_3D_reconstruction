@@ -848,6 +848,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
         case STATE_PLANNING: {
             optimistic_edges_ = optimistic_iterations_ < 0 || iteration_ < optimistic_iterations_;
             retreating_ = false;
+            const double plan_start = ros::Time::now().toSec();
             {
                 const ros::WallTime plan_t0 = ros::WallTime::now();
                 rotate_ms_ = 0.0;
@@ -897,21 +898,13 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
 
             const double plan_done = ros::Time::now().toSec();
             const double to_root = timeline_.timeToRoot(plan_done);
-            if (std::isfinite(to_root) && to_root < kino_reference::kMinSpliceLeadSec) {
+            if (std::isfinite(to_root) && to_root < kino_reference::kMinSpliceLeadSec && !timeline_.holdingEnd()) {
                 best_branch.clear();
-                const std::optional<kino_rrt_star::Node> root = timeline_.advanceRoot(plan_done, replan_time_left_);
-                if (root) {
-                    ROS_WARN("[KAEP]: Plan finished %.2f s before its root; root moved along the sent tail to %.2f s ahead", to_root, timeline_.timeToRoot(plan_done));
-                    next_start = root->point;
-                    next_start_velocity_ = root->velocity;
-                    next_start_heading_rate_ = root->heading_rate;
-                } else {
-                    ROS_WARN("[KAEP]: Plan finished %.2f s before its root and no sent tail is left; planning from the UAV state", to_root);
-                    timeline_.reset();
-                    next_start = pose;
-                    next_start_velocity_ = velocity;
-                    next_start_heading_rate_ = 0.0;
-                }
+                const kino_rrt_star::Node root = timeline_.advanceRoot(plan_done, std::max(replan_time_left_, plan_done - plan_start + kino_reference::kMinSpliceLeadSec));
+                ROS_WARN("[KAEP]: Plan finished %.2f s before its root; root moved along the sent reference to %.2f s ahead", to_root, timeline_.timeToRoot(plan_done));
+                next_start = root.point;
+                next_start_velocity_ = root.velocity;
+                next_start_heading_rate_ = root.heading_rate;
                 break;
             }
 
