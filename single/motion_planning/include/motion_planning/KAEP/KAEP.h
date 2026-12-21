@@ -5,6 +5,7 @@
 #include <ros/callback_queue.h>
 #include <visualization_msgs/Marker.h>
 #include <std_msgs/Bool.h>
+#include <std_msgs/String.h>
 #include <std_srvs/Trigger.h>
 
 #include <mrs_msgs/ControlManagerDiagnostics.h>
@@ -52,6 +53,7 @@ class KAEP {
 
     double getMapDistance(const Eigen::Vector3d& position) const;
     bool isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const;
+    void publishStatus(const std::string& mode);
     void scoreReachedHeading(kino_rrt_star::Trajectory* trajectory, double target_heading);
     void GetTransformation();
 
@@ -196,6 +198,7 @@ class KAEP {
     std::vector<Eigen::Vector4d> executed_path_;
     bool retreating_ = false;
     bool restart_from_rest_ = false;
+    std::string plan_scope_ = "local";
 
     // UAV variables
     bool is_initialized = false;
@@ -238,6 +241,7 @@ class KAEP {
     ros::Publisher pub_sent_trajectory;
     ros::Publisher pub_frustum;
     ros::Publisher pub_voxels;
+    ros::Publisher pub_status;
 
     // Service servers
     ros::ServiceServer ss_start;

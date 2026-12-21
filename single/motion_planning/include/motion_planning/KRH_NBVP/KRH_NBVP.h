@@ -5,6 +5,7 @@
 #include <ros/callback_queue.h>
 #include <visualization_msgs/Marker.h>
 #include <std_msgs/Bool.h>
+#include <std_msgs/String.h>
 #include <std_srvs/Trigger.h>
 
 #include <mrs_msgs/ControlManagerDiagnostics.h>
@@ -47,6 +48,7 @@ class KRH_NBVP {
 
     double getMapDistance(const Eigen::Vector3d& position) const;
     bool isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const;
+    void publishStatus(const std::string& mode);
     void GetTransformation();
 
     void planStep();
@@ -208,6 +210,7 @@ class KRH_NBVP {
     ros::Publisher pub_sent_trajectory;
     ros::Publisher pub_frustum;
     ros::Publisher pub_voxels;
+    ros::Publisher pub_status;
 
     // Service servers
     ros::ServiceServer ss_start;

@@ -55,6 +55,7 @@
       <remap from="~simulation_ready" to="simulation_ready" />
       <remap from="~reference_out" to="reference_out" />
       <remap from="~sent_trajectory_out" to="sent_trajectory_out" if="$(arg kinodynamic)" />
+      <remap from="~status_out" to="mrs_uav_status/display_string" if="$(arg kinodynamic)" />
       <remap from="~tree_node_out" to="tree_node" if="$(arg aep_family)" />
       <remap from="~frustum_out" to="frustum_out" />
       <remap from="~unknown_voxels_out" to="unknown_voxels_out" />

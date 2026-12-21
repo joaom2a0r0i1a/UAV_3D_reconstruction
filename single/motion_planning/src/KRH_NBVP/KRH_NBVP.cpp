@@ -96,6 +96,7 @@ KRH_NBVP::KRH_NBVP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     pub_voxels = nh_private_.advertise<visualization_msgs::MarkerArray>("unknown_voxels_out", 10);
     pub_initial_reference = nh_private_.advertise<mrs_msgs::ReferenceStamped>("initial_reference_out", 5);
     pub_sent_trajectory = nh_private_.advertise<mrs_msgs::TrajectoryReference>("sent_trajectory_out", 10);
+    pub_status = nh_private_.advertise<std_msgs::String>("status_out", 10, true);
 
     /* Subscribers */
     mrs_lib::SubscribeHandlerOptions shopts;
@@ -140,6 +141,10 @@ double KRH_NBVP::getMapDistance(const Eigen::Vector3d& position) const {
 
 bool KRH_NBVP::isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const {
     return planner_helpers::isTrajectoryCollisionFree(voxblox_server_, trajectory, uav_radius, optimistic_edges_);
+}
+
+void KRH_NBVP::publishStatus(const std::string& mode) {
+    planner_helpers::publishStatus(pub_status, "KRH-NBVP", "", mode, current_waypoint_.get());
 }
 
 void KRH_NBVP::GetTransformation() {
@@ -219,6 +224,7 @@ void KRH_NBVP::planStep() {
             reset_velocity = true;
             restart_from_rest_ = true;
             best_branch.clear();
+            publishStatus("rebuild from rest");
             return;
         }
 
@@ -238,9 +244,11 @@ void KRH_NBVP::planStep() {
                 ROS_WARN("[KRH_NBVP]: Backtracking (%s after %.1fs, tree=%d) -> executed node %zu; root speed %.2f m/s, root distance %s%.2f m",
                          boxed_in ? "boxed-in" : "timeout", plan_elapsed, j, executed_path_.size(), root_ptr->TrajectoryPoints.back()->velocity.norm(), root_known ? "" : "unknown ", root_distance);
                 best_branch.clear();
+                publishStatus("backtrack");
                 return;
             }
             ROS_INFO("[KRH_NBVP]: Backtrack Rotation");
+            publishStatus("rotate");
             rotate();
             plan_start_ = ros::WallTime::now();
             collision_id_counter_ = 0;
@@ -372,6 +380,7 @@ void KRH_NBVP::planStep() {
         reset_velocity = false;
         next_best_trajectory = best_trajectory;
         KinoRRTStar.copyBranchTo(best_trajectory, best_branch, next_best_trajectory);
+        planner_helpers::visualize_kino_tree(pub_markers, frame_id, ns, KinoRRTStar.trajectories());
         visualize_best_trajectory(best_trajectory, ns);
     }
 }
@@ -581,6 +590,7 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
                 const ros::WallTime plan_t0 = ros::WallTime::now();
                 rotate_ms_ = 0.0;
                 KinoRRTStar.resetEdgeStats();
+                publishStatus(reset_velocity ? "plan" : "replan");
                 planStep();
                 if (restart_from_rest_) {
                     restart_from_rest_ = false;
@@ -620,6 +630,7 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
                 retreat_reference.reference = *current_waypoint_;
                 pub_reference.publish(retreat_reference.reference);
                 pub_initial_reference.publish(retreat_reference);
+                planner_helpers::visualize_kino_edge(pub_markers, frame_id, ns, nullptr, "coast_tail", 0, 0.0, 0.9, 0.0, 0.12, 0.0);
                 timeline_.reset();
                 goto_active_ = true;
 
@@ -694,6 +705,7 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
             }
             const auto esdf = voxblox_server_.getEsdfMapPtr();
             const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safe_tail = kino_reference::safeTail(tail, [&esdf](const Eigen::Vector3d& position, double* distance) { return esdf && esdf->getDistanceAtPosition(position, distance); }, uav_radius);
+            planner_helpers::visualize_kino_edge(pub_markers, frame_id, ns, coast && safe_tail.size() == tail.size() ? safe_tail.back().get() : nullptr, "coast_tail", 0, 0.0, 0.9, 0.0, 0.12, 0.0);
             std::vector<const kino_rrt_star::Trajectory*> sent_tail;
             size_t tail_states = 0;
             for (const auto& edge : safe_tail) {
@@ -771,6 +783,21 @@ void KRH_NBVP::changeState(const State_t new_state) {
     ROS_INFO("[KRH_NBVP]: changing state '%s' -> '%s'", _state_names_[old_state].c_str(), _state_names_[new_state].c_str());
 
     state_ = new_state;
+
+    switch (new_state) {
+        case STATE_INITIALIZE:
+        case STATE_WAITING_INITIALIZE:
+            publishStatus("initialization");
+            break;
+        case STATE_MOVING:
+            publishStatus(retreating_ ? "move (backtrack)" : "move");
+            break;
+        case STATE_STOPPED:
+            publishStatus("stopped");
+            break;
+        default:
+            break;
+    }
 }
 
 void KRH_NBVP::visualize_node(const Eigen::Vector4d& pos, double size, const std::string& ns) {
@@ -816,15 +843,19 @@ void KRH_NBVP::visualize_trajectory(kino_rrt_star::Trajectory* trajectory, const
     trajectory_marker.type = visualization_msgs::Marker::LINE_STRIP;
     trajectory_marker.action = visualization_msgs::Marker::ADD;
 
-    trajectory_marker.color.r = 1.0;
-    trajectory_marker.color.g = 0.3;
-    trajectory_marker.color.b = 0.7;
-    trajectory_marker.color.a = 1.0;
+    trajectory_marker.color = planner_helpers::scoreColor(trajectory->score, best_score_);
 
-    trajectory_marker.scale.x = 0.1;
-    trajectory_marker.scale.y = 0.1;
-    trajectory_marker.scale.z = 0.1;
+    trajectory_marker.scale.x = planner_helpers::kTreeEdgeWidth;
+    trajectory_marker.scale.y = planner_helpers::kTreeEdgeWidth;
+    trajectory_marker.scale.z = planner_helpers::kTreeEdgeWidth;
 
+    if (trajectory->parent) {
+        geometry_msgs::Point start;
+        start.x = trajectory->parent->TrajectoryPoints.back()->point[0];
+        start.y = trajectory->parent->TrajectoryPoints.back()->point[1];
+        start.z = trajectory->parent->TrajectoryPoints.back()->point[2];
+        trajectory_marker.points.push_back(start);
+    }
     for (const auto& node : trajectory->TrajectoryPoints) {
         geometry_msgs::Point p;
         p.x = node->point[0];
@@ -853,9 +884,9 @@ void KRH_NBVP::visualize_best_trajectory(kino_rrt_star::Trajectory* trajectory, 
         best_trajectory_marker.type = visualization_msgs::Marker::LINE_STRIP;
         best_trajectory_marker.action = visualization_msgs::Marker::ADD;
 
-        best_trajectory_marker.color.r = 0.7;
-        best_trajectory_marker.color.g = 0.7;
-        best_trajectory_marker.color.b = 0.3;
+        best_trajectory_marker.color.r = 0.0;
+        best_trajectory_marker.color.g = 0.9;
+        best_trajectory_marker.color.b = 0.0;
         best_trajectory_marker.color.a = 1.0;
 
         best_trajectory_marker.scale.x = 0.2;

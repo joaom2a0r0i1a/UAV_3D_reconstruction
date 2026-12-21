@@ -156,6 +156,7 @@ run_config() {
     # Clear the early-stop sentinel
     local sentinel="$datadir/.run_complete"
     rm -f "$sentinel"
+    rm -f /tmp/mrs_status_flight_time.txt
 
     tmuxinator start -p ./session.yml
 

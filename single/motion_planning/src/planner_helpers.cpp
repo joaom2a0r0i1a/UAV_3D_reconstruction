@@ -4,7 +4,11 @@
 #include <mrs_lib/geometry/misc.h>
 #include <Eigen/Geometry>
 #include <geometry_msgs/Point.h>
+#include <std_msgs/ColorRGBA.h>
+#include <std_msgs/String.h>
 #include <cmath>
+#include <iomanip>
+#include <sstream>
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -274,6 +278,148 @@ void clearMarkers(ros::Publisher& pub_markers, int& node_id_counter, int& edge_i
     node_id_counter = 0;
     edge_id_counter = 0;
     path_id_counter = 0;
+}
+
+void visualize_kino_tree(ros::Publisher& pub_markers, const std::string& frame_id, const std::string& ns,
+                         const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>>& edges) {
+    visualization_msgs::Marker tree;
+    tree.header.stamp = ros::Time::now();
+    tree.header.frame_id = ns + "/" + frame_id;
+    tree.ns = "tree_score";
+    tree.id = 0;
+    tree.type = visualization_msgs::Marker::LINE_LIST;
+    tree.action = visualization_msgs::Marker::ADD;
+    tree.pose.orientation.w = 1.0;
+    tree.scale.x = kTreeEdgeWidth;
+    tree.lifetime = ros::Duration(100.0);
+
+    visualization_msgs::Marker nodes;
+    nodes.header = tree.header;
+    nodes.ns = "tree_nodes";
+    nodes.id = 0;
+    nodes.type = visualization_msgs::Marker::SPHERE_LIST;
+    nodes.action = visualization_msgs::Marker::ADD;
+    nodes.pose.orientation.w = 1.0;
+    nodes.scale.x = nodes.scale.y = nodes.scale.z = kTreeNodeSize;
+    nodes.color.r = 0.4;
+    nodes.color.g = 0.7;
+    nodes.color.b = 0.2;
+    nodes.color.a = 1.0;
+    nodes.lifetime = tree.lifetime;
+
+    visualization_msgs::Marker root = nodes;
+    root.ns = "tree_root";
+    root.type = visualization_msgs::Marker::SPHERE;
+    root.scale.x = root.scale.y = root.scale.z = 2 * kTreeNodeSize;
+
+    double max_score = 0.0;
+    for (const auto& edge : edges) {
+        if (edge->parent) {
+            max_score = std::max(max_score, edge->score);
+        }
+    }
+
+    for (const auto& edge : edges) {
+        if (edge->TrajectoryPoints.empty()) {
+            continue;
+        }
+        geometry_msgs::Point end;
+        end.x = edge->TrajectoryPoints.back()->point[0];
+        end.y = edge->TrajectoryPoints.back()->point[1];
+        end.z = edge->TrajectoryPoints.back()->point[2];
+        if (!edge->parent) {
+            root.pose.position = end;
+            continue;
+        }
+        nodes.points.push_back(end);
+        const std_msgs::ColorRGBA color = scoreColor(edge->score, max_score);
+        const Eigen::Vector4d* previous = &edge->parent->TrajectoryPoints.back()->point;
+        for (const auto& node : edge->TrajectoryPoints) {
+            geometry_msgs::Point from;
+            from.x = (*previous)[0];
+            from.y = (*previous)[1];
+            from.z = (*previous)[2];
+            geometry_msgs::Point to;
+            to.x = node->point[0];
+            to.y = node->point[1];
+            to.z = node->point[2];
+            tree.points.push_back(from);
+            tree.points.push_back(to);
+            tree.colors.push_back(color);
+            tree.colors.push_back(color);
+            previous = &node->point;
+        }
+    }
+
+    visualization_msgs::Marker clear_growth;
+    clear_growth.header = tree.header;
+    clear_growth.action = visualization_msgs::Marker::DELETEALL;
+    pub_markers.publish(clear_growth);
+    pub_markers.publish(tree);
+    pub_markers.publish(nodes);
+    pub_markers.publish(root);
+}
+
+std_msgs::ColorRGBA scoreColor(double score, double max_score) {
+    std_msgs::ColorRGBA color;
+    color.a = 1.0;
+    if (max_score <= 0.0) {
+        color.r = 0.3 * kTreeColorScale;
+        color.g = 0.3 * kTreeColorScale;
+        color.b = kTreeColorScale;
+        return color;
+    }
+    const double share = std::clamp(score / max_score, 0.0, 1.0);
+    color.r = kTreeColorScale * std::min((0.5 - share) * 2.0 + 1.0, 1.0);
+    color.g = kTreeColorScale * std::min((share - 0.5) * 2.0 + 1.0, 1.0);
+    color.b = 0.0;
+    return color;
+}
+
+void visualize_kino_edge(ros::Publisher& pub_markers, const std::string& frame_id, const std::string& ns,
+                         const kino_rrt_star::Trajectory* edge, const std::string& marker_ns, int id,
+                         float r, float g, float b, double width, double lifetime) {
+    visualization_msgs::Marker marker;
+    marker.header.stamp = ros::Time::now();
+    marker.header.frame_id = ns + "/" + frame_id;
+    marker.ns = marker_ns;
+    marker.id = id;
+    if (!edge || edge->TrajectoryPoints.empty()) {
+        marker.action = visualization_msgs::Marker::DELETE;
+        pub_markers.publish(marker);
+        return;
+    }
+    marker.type = visualization_msgs::Marker::POINTS;
+    marker.action = visualization_msgs::Marker::ADD;
+    marker.pose.orientation.w = 1.0;
+    marker.scale.x = width;
+    marker.scale.y = width;
+    marker.color.r = r;
+    marker.color.g = g;
+    marker.color.b = b;
+    marker.color.a = 1.0;
+    marker.lifetime = ros::Duration(lifetime);
+    for (const auto& node : edge->TrajectoryPoints) {
+        geometry_msgs::Point p;
+        p.x = node->point[0];
+        p.y = node->point[1];
+        p.z = node->point[2];
+        marker.points.push_back(p);
+    }
+    pub_markers.publish(marker);
+}
+
+void publishStatus(ros::Publisher& pub_status, const std::string& planner, const std::string& scope,
+                   const std::string& mode, const mrs_msgs::Reference* target) {
+    std_msgs::String status;
+    status.data = "-id planner -p " + planner + (scope.empty() ? "" : " " + scope) + ": " + mode;
+    pub_status.publish(status);
+    if (target) {
+        std::ostringstream text;
+        text << std::fixed << std::setprecision(1) << "-id planner_target -p target (" << target->position.x << ", " << target->position.y << ", " << target->position.z << ")";
+        status.data = text.str();
+        pub_status.publish(status);
+    }
 }
 
 // Nodes shallow first plus root

@@ -115,6 +115,8 @@ class kino_rrt_star {
 
     void clearKDTree();
 
+    const std::vector<std::unique_ptr<Trajectory>>& trajectories() const { return tree_data_.data; }
+
     void initializeKDTreeWithTrajectories(std::vector<std::unique_ptr<Trajectory>>& Trajectories);
 
     void computeSamplingDimensions(double radius, Eigen::Vector3d& result);
