@@ -135,10 +135,23 @@ double KRH_NBVP::getMapDistance(const Eigen::Vector3d& position) const {
 
 bool KRH_NBVP::isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const {
     const auto esdf = voxblox_server_.getEsdfMapPtr();
-    auto distance_at = [&esdf](const Eigen::Vector3d& position, double* distance) {
-        return esdf && esdf->getDistanceAtPosition(position, distance);
+    bool saw_unknown = false;
+    auto distance_at = [&esdf, &saw_unknown](const Eigen::Vector3d& position, double* distance) {
+        const bool known = esdf && esdf->getDistanceAtPosition(position, distance);
+        saw_unknown = saw_unknown || !known;
+        return known;
     };
-    return kino_rrt_star::isTrajectoryCollisionFree(trajectory, distance_at, uav_radius, optimistic_edges_);
+    const bool states_free = kino_rrt_star::isTrajectoryCollisionFree(trajectory, distance_at, uav_radius, optimistic_edges_);
+    double end_distance = 0.0;
+    const bool end_known = distance_at(trajectory->TrajectoryPoints.back()->point.head<3>(), &end_distance);
+    if (!end_known || (!states_free && saw_unknown && !optimistic_edges_)) {
+        ++unknown_rejects_;
+        return false;
+    }
+    if (!states_free) {
+        ++obstacle_rejects_;
+    }
+    return states_free;
 }
 
 void KRH_NBVP::GetTransformation() {
@@ -208,6 +221,7 @@ void KRH_NBVP::planStep() {
     bool isFirstIteration = true;
     int j = 1;
     collision_id_counter_ = 0;
+    bounds_rejects_ = unknown_rejects_ = obstacle_rejects_ = 0;
     int expanded_num_nodes = 0;
     ros::WallTime plan_start_ = ros::WallTime::now();
     while (j < N_max || best_score_ <= 0.0) {
@@ -222,8 +236,10 @@ void KRH_NBVP::planStep() {
             if (!executed_path_.empty()) {
                 retreating_ = true;
                 reset_velocity = true;
-                ROS_WARN("[KRH_NBVP]: Backtracking (%s after %.1fs, tree=%d) -> executed node %zu",
-                         boxed_in ? "boxed-in" : "timeout", plan_elapsed, j, executed_path_.size());
+                double root_distance = -1.0;
+                const bool root_known = voxblox_server_.getEsdfMapPtr() && voxblox_server_.getEsdfMapPtr()->getDistanceAtPosition(root_ptr->TrajectoryPoints.back()->point.head<3>(), &root_distance);
+                ROS_WARN("[KRH_NBVP]: Backtracking (%s after %.1fs, tree=%d) -> executed node %zu; root speed %.2f m/s, root distance %s%.2f m; rejected edges: bounds %d, unknown %d, obstacle %d",
+                         boxed_in ? "boxed-in" : "timeout", plan_elapsed, j, executed_path_.size(), root_ptr->TrajectoryPoints.back()->velocity.norm(), root_known ? "" : "unknown ", root_distance, bounds_rejects_, unknown_rejects_, obstacle_rejects_);
                 best_branch.clear();
                 return;
             }
@@ -301,6 +317,7 @@ void KRH_NBVP::planStep() {
             if (new_trajectory->TrajectoryPoints.back()->point[0] > max_x || new_trajectory->TrajectoryPoints.back()->point[0] < min_x || new_trajectory->TrajectoryPoints.back()->point[1] < min_y || new_trajectory->TrajectoryPoints.back()->point[1] > max_y || new_trajectory->TrajectoryPoints.back()->point[2] < min_z || new_trajectory->TrajectoryPoints.back()->point[2] > max_z) {
                 new_trajectory.reset();
                 collision_id_counter_++;
+                ++bounds_rejects_;
                 break;
             }
 
@@ -560,7 +577,7 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
             break;
         }
         case STATE_PLANNING: {
-            optimistic_edges_ = (iteration_ < optimistic_iterations_);
+            optimistic_edges_ = optimistic_iterations_ < 0 || iteration_ < optimistic_iterations_;
             retreating_ = false;
             {
                 const ros::WallTime plan_t0 = ros::WallTime::now();
@@ -609,6 +626,26 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
                 break;
             }
 
+            const double plan_done = ros::Time::now().toSec();
+            const double to_root = timeline_.timeToRoot(plan_done);
+            if (std::isfinite(to_root) && to_root < kino_reference::kMinSpliceLeadSec) {
+                best_branch.clear();
+                const std::optional<kino_rrt_star::Node> root = timeline_.advanceRoot(plan_done, replan_time_left_);
+                if (root) {
+                    ROS_WARN("[KRH_NBVP]: Plan finished %.2f s before its root; root moved along the sent tail to %.2f s ahead", to_root, timeline_.timeToRoot(plan_done));
+                    next_start = root->point;
+                    next_start_velocity_ = root->velocity;
+                    next_start_heading_rate_ = root->heading_rate;
+                } else {
+                    ROS_WARN("[KRH_NBVP]: Plan finished %.2f s before its root and no sent tail is left; planning from the UAV state", to_root);
+                    timeline_.reset();
+                    next_start = pose;
+                    next_start_velocity_ = velocity;
+                    next_start_heading_rate_ = 0.0;
+                }
+                break;
+            }
+
             current_waypoint_->position.x = next_best_trajectory->TrajectoryPoints.back()->point[0];
             current_waypoint_->position.y = next_best_trajectory->TrajectoryPoints.back()->point[1];
             current_waypoint_->position.z = next_best_trajectory->TrajectoryPoints.back()->point[2];
@@ -632,12 +669,45 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
             }
             executed_path_.push_back(next_best_trajectory->TrajectoryPoints.back()->point);
 
-            std::vector<Eigen::Vector4d> branch;
-            for (const auto& node : next_best_trajectory->TrajectoryPoints) {
-                branch.push_back(node->point);
+            std::vector<Eigen::Vector4d> committed;
+            std::vector<const kino_rrt_star::Trajectory*> tail;
+            const auto committed_end = std::find_if(best_branch.begin(), best_branch.end(), [this](const std::unique_ptr<kino_rrt_star::Trajectory>& edge) { return edge.get() == next_best_trajectory; });
+            if (committed_end == best_branch.end()) {
+                for (const auto& node : next_best_trajectory->TrajectoryPoints) {
+                    committed.push_back(node->point);
+                }
+            } else {
+                for (auto edge = best_branch.begin() + 1; edge != best_branch.end(); ++edge) {
+                    if (edge > committed_end) {
+                        tail.push_back(edge->get());
+                        continue;
+                    }
+                    for (const auto& node : (*edge)->TrajectoryPoints) {
+                        committed.push_back(node->point);
+                    }
+                }
             }
-            const kino_rrt_star::TimedReference timed_reference = timeline_.next(ros::Time::now().toSec(), branch);
-            const mrs_msgs::TrajectoryReference trajectory = kino_reference::makeTrajectory(timed_reference, ns + "/" + frame_id, iteration_);
+            double tail_sec = 0.0;
+            for (const kino_rrt_star::Trajectory* edge : tail) {
+                tail_sec += edge->TrajectoryPoints.size() * kino_rrt_star::kDt;
+            }
+            std::unique_ptr<kino_rrt_star::Trajectory> coast;
+            if (tail_sec < kino_reference::kTailMaxSec) {
+                const kino_rrt_star::Node& tail_end = tail.empty() ? *next_best_trajectory->TrajectoryPoints.back() : *tail.back()->TrajectoryPoints.back();
+                coast = kino_reference::coastEdge(KinoRRTStar, tail_end, max_velocity, max_vertical_velocity_, max_heading_velocity, max_heading_accel, kino_reference::kTailMaxSec - tail_sec);
+                tail.push_back(coast.get());
+            }
+            const auto esdf = voxblox_server_.getEsdfMapPtr();
+            const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safe_tail = kino_reference::safeTail(tail, [&esdf](const Eigen::Vector3d& position, double* distance) { return esdf && esdf->getDistanceAtPosition(position, distance); }, uav_radius);
+            std::vector<const kino_rrt_star::Trajectory*> sent_tail;
+            size_t tail_states = 0;
+            for (const auto& edge : safe_tail) {
+                sent_tail.push_back(edge.get());
+                tail_states += edge->TrajectoryPoints.size();
+            }
+            const double send_time = ros::Time::now().toSec();
+            const kino_reference::Send timed_reference = timeline_.next(send_time, committed, sent_tail);
+            const mrs_msgs::TrajectoryReference trajectory = kino_reference::makeTrajectory(timed_reference.reference, send_time, ns + "/" + frame_id, iteration_);
             for (const auto& point : trajectory.points) {
                 pub_reference.publish(point);
             }
@@ -647,6 +717,7 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
                 return;
             }
             timeline_.sent(timed_reference, control_manager_diag.tracker_status, ros::Time::now());
+            kino_reference::logSend(timed_reference, committed.size(), tail_states, "KRH_NBVP");
             next_start_velocity_ = next_best_trajectory->TrajectoryPoints.back()->velocity;
             next_start_heading_rate_ = next_best_trajectory->TrajectoryPoints.back()->heading_rate;
 
@@ -666,9 +737,9 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
             }
             if (control_manager_diag.tracker_status.have_goal) {
                 ROS_INFO("[KRH_NBVP]: tracker has goal");
-                const double time_left = kino_reference::timeLeft(control_manager_diag.tracker_status, kino_rrt_star::kDt);
-                ROS_INFO("[KRH_NBVP]: Time left on the trajectory: %.2f s", time_left);
-                if (time_left <= replan_time_left_) {
+                const double now = ros::Time::now().toSec();
+                ROS_INFO("[KRH_NBVP]: Time to the root: %.2f s", timeline_.timeToRoot(now));
+                if (timeline_.due(now, replan_time_left_)) {
                     changeState(STATE_PLANNING);
                 }
             } else {

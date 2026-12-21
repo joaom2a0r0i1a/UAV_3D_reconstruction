@@ -1,18 +1,20 @@
 #include "motion_planning/kino_reference.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace kino_reference {
 
-mrs_msgs::TrajectoryReference makeTrajectory(const kino_rrt_star::TimedReference& reference, const std::string& frame_id, int input_id) {
+mrs_msgs::TrajectoryReference makeTrajectory(const kino_rrt_star::TimedReference& reference, double now, const std::string& frame_id, int input_id) {
+    const kino_rrt_star::TimedReference resampled = kino_rrt_star::resampleReference(reference, now);
     mrs_msgs::TrajectoryReference trajectory;
     trajectory.header.frame_id = frame_id;
-    trajectory.header.stamp = ros::Time(reference.t0);
+    trajectory.header.stamp = ros::Time(resampled.t0);
     trajectory.input_id = input_id;
     trajectory.fly_now = true;
     trajectory.use_heading = true;
-    trajectory.dt = reference.dt;
-    for (const Eigen::Vector4d& p : reference.points) {
+    trajectory.dt = resampled.dt;
+    for (const Eigen::Vector4d& p : resampled.points) {
         mrs_msgs::Reference point;
         point.position.x = p[0];
         point.position.y = p[1];
@@ -38,6 +40,60 @@ bool send(mrs_lib::ServiceClientHandler<mrs_msgs::TrajectoryReferenceSrv>& clien
     return true;
 }
 
+std::unique_ptr<kino_rrt_star::Trajectory> coastEdge(kino_rrt_star& lib, const kino_rrt_star::Node& from, double max_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, double duration) {
+    kino_rrt_star::Trajectory start(std::make_unique<kino_rrt_star::Node>(from));
+    auto edge = std::make_unique<kino_rrt_star::Trajectory>();
+    Eigen::Vector3d no_acceleration = Eigen::Vector3d::Zero();
+    lib.steer_trajectory_linear(&start, max_velocity, no_acceleration, edge, max_vertical_velocity, duration);
+    lib.steer_trajectory_angular(&start, from.point[3], max_heading_velocity, max_heading_acceleration, edge.get());
+    edge->parent = nullptr;
+    return edge;
+}
+
+std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safeTail(const std::vector<const kino_rrt_star::Trajectory*>& tail, const kino_rrt_star::DistanceFn& distance_at, double uav_radius) {
+    const int max_states = static_cast<int>(std::lround(kTailMaxSec / kino_rrt_star::kDt));
+    std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safe;
+    int states = 0;
+    int states_at_last_known = 0;
+    bool stop = false;
+    for (const kino_rrt_star::Trajectory* edge : tail) {
+        if (stop) {
+            break;
+        }
+        auto copy = std::make_unique<kino_rrt_star::Trajectory>();
+        for (const auto& node : edge->TrajectoryPoints) {
+            double distance = 0.0;
+            const bool known = distance_at(node->point.head<3>(), &distance);
+            if (states >= max_states || (known && distance < uav_radius)) {
+                stop = true;
+                break;
+            }
+            copy->TrajectoryPoints.push_back(std::make_unique<kino_rrt_star::Node>(*node));
+            ++states;
+            if (known) {
+                states_at_last_known = states;
+            }
+        }
+        if (!copy->TrajectoryPoints.empty()) {
+            safe.push_back(std::move(copy));
+        }
+    }
+    for (int extra = states - states_at_last_known; extra > 0 && !safe.empty();) {
+        auto& points = safe.back()->TrajectoryPoints;
+        const int drop = std::min<int>(extra, static_cast<int>(points.size()));
+        points.erase(points.end() - drop, points.end());
+        extra -= drop;
+        if (points.empty()) {
+            safe.pop_back();
+        }
+    }
+    return safe;
+}
+
+void logSend(const Send& send, size_t committed_states, size_t tail_states, const std::string& tag) {
+    ROS_INFO("[%s]: Sent root at planned time %.3f, %zu committed and %zu tail states", tag.c_str(), send.reference.t0 + send.root_index * send.reference.dt, committed_states, tail_states);
+}
+
 double timeLeft(const mrs_msgs::TrackerStatus& status, double dt) {
     if (!status.tracking_trajectory) {
         return 0.0;
@@ -45,12 +101,29 @@ double timeLeft(const mrs_msgs::TrackerStatus& status, double dt) {
     return std::max(0, status.trajectory_length - 1 - status.trajectory_idx) * dt;
 }
 
-kino_rrt_star::TimedReference Timeline::next(double now, const std::vector<Eigen::Vector4d>& branch) const {
-    return kino_rrt_star::buildReference(sent_, now, branch);
+Send Timeline::next(double now, const std::vector<Eigen::Vector4d>& committed, const std::vector<const kino_rrt_star::Trajectory*>& tail) const {
+    std::vector<Eigen::Vector4d> states = committed;
+    std::vector<int> tail_end_offsets;
+    for (const kino_rrt_star::Trajectory* edge : tail) {
+        for (const auto& node : edge->TrajectoryPoints) {
+            states.push_back(node->point);
+        }
+        tail_end_offsets.push_back(static_cast<int>(states.size()) - 1);
+    }
+    Send send;
+    send.reference = kino_rrt_star::buildReference(sent_, now, states, root_index_);
+    const int kept = static_cast<int>(send.reference.points.size() - states.size());
+    send.root_index = kept + static_cast<int>(committed.size()) - 1;
+    for (size_t i = 0; i < tail.size(); ++i) {
+        send.tail_ends.push_back({kept + tail_end_offsets[i], *tail[i]->TrajectoryPoints.back()});
+    }
+    return send;
 }
 
-void Timeline::sent(const kino_rrt_star::TimedReference& reference, const mrs_msgs::TrackerStatus& status, const ros::Time& when) {
-    sent_ = reference;
+void Timeline::sent(const Send& send, const mrs_msgs::TrackerStatus& status, const ros::Time& when) {
+    sent_ = send.reference;
+    root_index_ = send.root_index;
+    tail_ends_ = send.tail_ends;
     sent_length_ = status.trajectory_length;
     sent_index_ = status.trajectory_idx;
     sent_at_ = when;
@@ -58,6 +131,32 @@ void Timeline::sent(const kino_rrt_star::TimedReference& reference, const mrs_ms
 
 void Timeline::reset() {
     sent_ = kino_rrt_star::TimedReference();
+    root_index_ = -1;
+    tail_ends_.clear();
+}
+
+double Timeline::timeToRoot(double now) const {
+    if (sent_.points.empty() || root_index_ < 0) {
+        return -std::numeric_limits<double>::infinity();
+    }
+    return sent_.t0 + root_index_ * sent_.dt - now;
+}
+
+bool Timeline::due(double now, double lead) const {
+    const double time_to_end = sent_.t0 + (static_cast<int>(sent_.points.size()) - 1) * sent_.dt - now;
+    return timeToRoot(now) <= lead || time_to_end <= lead + kMinTailSec;
+}
+
+std::optional<kino_rrt_star::Node> Timeline::advanceRoot(double now, double lead) {
+    for (size_t i = 0; i < tail_ends_.size(); ++i) {
+        if (sent_.t0 + tail_ends_[i].index * sent_.dt - now >= lead) {
+            root_index_ = tail_ends_[i].index;
+            const kino_rrt_star::Node node = tail_ends_[i].node;
+            tail_ends_.erase(tail_ends_.begin(), tail_ends_.begin() + i + 1);
+            return node;
+        }
+    }
+    return std::nullopt;
 }
 
 bool Timeline::loaded(const mrs_msgs::TrackerStatus& status, const ros::Time& now) const {

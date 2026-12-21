@@ -78,6 +78,14 @@ inline TimedReference buildReference(const TimedReference& sent, double now, con
     return kino_rrt_star::buildReference(sent, now, new_branch);
 }
 
+inline TimedReference spliceReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& new_branch, int splice_index) {
+    return kino_rrt_star::buildReference(sent, now, new_branch, splice_index);
+}
+
+inline TimedReference resampleReference(const TimedReference& reference, double t) {
+    return kino_rrt_star::resampleReference(reference, t);
+}
+
 }
 
 #endif  // KINO_ADAPTERS_H

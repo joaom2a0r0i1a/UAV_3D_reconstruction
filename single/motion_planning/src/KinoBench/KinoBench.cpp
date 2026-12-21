@@ -233,8 +233,9 @@ void KinoBench::planStep() {
             branch.push_back(node->point);
         }
     }
-    const kino_rrt_star::TimedReference reference = timeline_.next(ros::Time::now().toSec(), branch);
-    const mrs_msgs::TrajectoryReference trajectory = kino_reference::makeTrajectory(reference, ns_ + "/" + frame_id_, ++iteration_);
+    const double send_time = ros::Time::now().toSec();
+    const kino_reference::Send reference = timeline_.next(send_time, branch);
+    const mrs_msgs::TrajectoryReference trajectory = kino_reference::makeTrajectory(reference.reference, send_time, ns_ + "/" + frame_id_, ++iteration_);
     if (!kino_reference::send(sc_trajectory_reference_, trajectory, pub_sent_trajectory_, "KinoBench")) {
         changeState(State::Stopped);
         return;

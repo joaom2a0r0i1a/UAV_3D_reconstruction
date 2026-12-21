@@ -164,14 +164,21 @@ class kino_rrt_star {
     /// Steers trajectory's control and target heading again, for as many states, from the last state of newParent.
     void repropagate(const Trajectory* trajectory, Trajectory* newParent, double max_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory);
 
-    /// True when every state is at least uav_radius from the map. A state with no distance in the map passes when
-    /// optimistic and fails otherwise.
+    /// True when every state is at least uav_radius from the map. An edge whose start (its parent's last state) is
+    /// already closer may leave that band: its states inside it pass while their distance does not decrease, up to
+    /// the first state outside it. A state with no distance in the map passes when optimistic and fails otherwise.
     static bool isTrajectoryCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic);
 
-    /// The next reference: the points of sent still unflown at now (from the sample at or just before now), then
-    /// newBranch, stamped with the planned time of its first point; when now is past the end of sent, its last point
-    /// then newBranch, stamped now. Headings are unwrapped along the result.
-    static TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch);
+    /// The next reference: the points of sent still unflown at now (from the sample at or just before now) up to its
+    /// point spliceIndex (the root of newBranch; the last point when negative), then newBranch, stamped with the
+    /// planned time of its first point; points of sent after spliceIndex (a tentative tail) are dropped. When now is
+    /// past the splice point, that point then newBranch, stamped now. Headings are unwrapped along the result.
+    static TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch, int spliceIndex = -1);
+
+    /// The same timeline sampled at t, t + dt, ... by linear interpolation, holding the first point before its start
+    /// and ending on its last point, stamped t. MRS restarts its clock at the first point of a trajectory stamped less
+    /// than dt in the past, so a reference sent at t must start with the planned state at t.
+    static TimedReference resampleReference(const TimedReference& reference, double t);
 
     void copyBranchTo(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory, Trajectory*& nextBestTrajectory);
 

@@ -252,6 +252,8 @@ void kino_rrt_star::repropagate(const Trajectory* trajectory, Trajectory* newPar
 }
 
 bool kino_rrt_star::isTrajectoryCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic) {
+    double band_distance = 0.0;
+    bool escaping = trajectory->parent && distance_at(trajectory->parent->TrajectoryPoints.back()->point.head<3>(), &band_distance) && band_distance < uav_radius;
     for (const auto& node : trajectory->TrajectoryPoints) {
         double distance = 0.0;
         if (!distance_at(node->point.head<3>(), &distance)) {
@@ -261,32 +263,58 @@ bool kino_rrt_star::isTrajectoryCollisionFree(const Trajectory* trajectory, cons
             return false;
         }
         if (distance < uav_radius) {
-            return false;
+            if (!escaping || distance < band_distance) {
+                return false;
+            }
+            band_distance = distance;
+            continue;
         }
+        escaping = false;
     }
     return true;
 }
 
-kino_rrt_star::TimedReference kino_rrt_star::buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch) {
+kino_rrt_star::TimedReference kino_rrt_star::buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch, int spliceIndex) {
     TimedReference reference;
     reference.dt = sent.dt;
     reference.t0 = now;
     const int sent_size = static_cast<int>(sent.points.size());
     if (sent_size > 0) {
-        const double end_time = sent.t0 + (sent_size - 1) * sent.dt;
-        int first = sent_size - 1;
-        if (now <= end_time) {
+        const int splice = (spliceIndex < 0 || spliceIndex >= sent_size) ? sent_size - 1 : spliceIndex;
+        const double splice_time = sent.t0 + splice * sent.dt;
+        int first = splice;
+        if (now <= splice_time) {
             first = std::max(0, static_cast<int>(std::floor((now - sent.t0) / sent.dt + kSampleIndexEps)));
-            first = std::min(first, sent_size - 1);
+            first = std::min(first, splice);
             reference.t0 = sent.t0 + first * sent.dt;
         }
-        reference.points.assign(sent.points.begin() + first, sent.points.end());
+        reference.points.assign(sent.points.begin() + first, sent.points.begin() + splice + 1);
     }
     reference.points.insert(reference.points.end(), newBranch.begin(), newBranch.end());
     for (size_t i = 1; i < reference.points.size(); ++i) {
         reference.points[i][3] = reference.points[i - 1][3] + wrapAngle(reference.points[i][3] - reference.points[i - 1][3]);
     }
     return reference;
+}
+
+kino_rrt_star::TimedReference kino_rrt_star::resampleReference(const TimedReference& reference, double t) {
+    TimedReference out;
+    out.dt = reference.dt;
+    out.t0 = t;
+    const int size = static_cast<int>(reference.points.size());
+    if (size == 0) {
+        return out;
+    }
+    const double end_time = reference.t0 + (size - 1) * reference.dt;
+    const int samples = t >= end_time ? 1 : static_cast<int>(std::ceil((end_time - t) / reference.dt - kSampleIndexEps)) + 1;
+    for (int i = 0; i < samples; ++i) {
+        const double f = std::clamp((t + i * reference.dt - reference.t0) / reference.dt, 0.0, static_cast<double>(size - 1));
+        const int lower = std::min(static_cast<int>(std::floor(f)), size - 1);
+        const int upper = std::min(lower + 1, size - 1);
+        const double c = f - lower;
+        out.points.push_back((1.0 - c) * reference.points[lower] + c * reference.points[upper]);
+    }
+    return out;
 }
 
 void kino_rrt_star::resetEdgeStats() {

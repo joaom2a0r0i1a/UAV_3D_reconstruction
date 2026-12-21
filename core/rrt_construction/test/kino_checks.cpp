@@ -213,9 +213,11 @@ void caseK4(const ka::Limits& limits) {
     const bool optimistic_passes = ka::collisionFree(unknown.second.get(), make_distance(Eigen::Vector3d(1.0, 10.0, 2)), uav_radius, true);
     const bool strict_fails = !ka::collisionFree(unknown.second.get(), make_distance(Eigen::Vector3d(1.0, 10.0, 2)), uav_radius, false);
     const bool optimistic_still_rejects = !ka::collisionFree(blocked.second.get(), make_distance(Eigen::Vector3d(1.0, 0, 2)), uav_radius, true);
-    char buf[300];
-    std::snprintf(buf, sizeof(buf), "middle state in obstacle, end free: rejected %s; free edge: accepted %s; unknown cells: optimistic passes %s, strict fails %s; known obstacle in optimistic mode: rejected %s", middle_rejected ? "yes" : "no", free_accepted ? "yes" : "no", optimistic_passes ? "yes" : "no", strict_fails ? "yes" : "no", optimistic_still_rejects ? "yes" : "no");
-    report("K4", middle_rejected && free_accepted && optimistic_passes && strict_fails && optimistic_still_rejects, buf);
+    const bool escape_accepted = ka::collisionFree(blocked.second.get(), make_distance(Eigen::Vector3d(-0.6, 0, 2)), uav_radius, false);
+    const bool deeper_rejected = !ka::collisionFree(blocked.second.get(), make_distance(Eigen::Vector3d(0.75, 0, 2)), uav_radius, false);
+    char buf[400];
+    std::snprintf(buf, sizeof(buf), "middle state in obstacle, end free: rejected %s; free edge: accepted %s; unknown cells: optimistic passes %s, strict fails %s; known obstacle in optimistic mode: rejected %s; start inside the radius moving away: accepted %s, moving closer: rejected %s", middle_rejected ? "yes" : "no", free_accepted ? "yes" : "no", optimistic_passes ? "yes" : "no", strict_fails ? "yes" : "no", optimistic_still_rejects ? "yes" : "no", escape_accepted ? "yes" : "no", deeper_rejected ? "yes" : "no");
+    report("K4", middle_rejected && free_accepted && optimistic_passes && strict_fails && optimistic_still_rejects && escape_accepted && deeper_rejected, buf);
 }
 
 void caseK5() {
@@ -352,6 +354,38 @@ void caseK8() {
         std::snprintf(buf, sizeof(buf), "%s: %zu points (want %zu) %s, stamp %.3f (want %.3f), raw heading continuous %s; ", c.name, out.points.size(), want.size(), same ? "in order" : "differ", out.t0, c.stamp, continuous ? "yes" : "no");
         detail += buf;
     }
+
+    const ka::TimedReference built = ka::buildReference(sent, 100.83, branch);
+    const double built_end = built.t0 + (built.points.size() - 1) * built.dt;
+    const Eigen::Vector4d planned_at_now(0.83, 0.415, 2.0, built.points[0][3] + 0.3 * (built.points[1][3] - built.points[0][3]));
+    const ka::TimedReference shifted = ka::resampleReference(built, 100.83);
+    const size_t shifted_want = static_cast<size_t>(std::ceil((built_end - 100.83) / kDt - 1e-6)) + 1;
+    const bool shifted_ok = std::abs(shifted.t0 - 100.83) <= kEps && shifted.points.size() == shifted_want && (shifted.points[0] - planned_at_now).norm() <= 1e-9 && samePoint(shifted.points.back(), built.points.back());
+    const ka::TimedReference on_sample = ka::resampleReference(built, built.t0);
+    bool identity = on_sample.points.size() == built.points.size();
+    for (size_t k = 0; identity && k < built.points.size(); ++k) {
+        identity = samePoint(on_sample.points[k], built.points[k]);
+    }
+    const ka::TimedReference early = ka::resampleReference(built, built.t0 - 0.5);
+    const bool held = early.points.size() == built.points.size() + 5 && samePoint(early.points[4], built.points[0]) && samePoint(early.points[5], built.points[0]) && samePoint(early.points[6], built.points[1]);
+    pass = pass && shifted_ok && identity && held;
+
+    const int root = 15;
+    const ka::TimedReference spliced = ka::spliceReference(sent, 100.83, branch, root);
+    std::vector<Eigen::Vector4d> splice_want(sent.points.begin() + 8, sent.points.begin() + root + 1);
+    splice_want.insert(splice_want.end(), branch.begin(), branch.end());
+    bool splice_same = spliced.points.size() == splice_want.size() && std::abs(spliced.t0 - 100.8) <= kEps;
+    for (size_t k = 0; splice_same && k < splice_want.size(); ++k) {
+        splice_same = samePoint(spliced.points[k], splice_want[k]);
+    }
+    const ka::TimedReference spliced_late = ka::spliceReference(sent, 101.7, branch, root);
+    const bool late_ok = spliced_late.points.size() == branch.size() + 1 && samePoint(spliced_late.points[0], sent.points[root]) && std::abs(spliced_late.t0 - 101.7) <= kEps;
+    pass = pass && splice_same && late_ok;
+    char buf[220];
+    std::snprintf(buf, sizeof(buf), "resampled at now: stamp %.3f, %zu points (want %zu), first is the planned state at now %s, ends on the branch end %s; on a sample identity %s; before start held %s", shifted.t0, shifted.points.size(), shifted_want, (shifted.points[0] - planned_at_now).norm() <= 1e-9 ? "yes" : "no", samePoint(shifted.points.back(), built.points.back()) ? "yes" : "no", identity ? "yes" : "no", held ? "yes" : "no");
+    detail += buf;
+    std::snprintf(buf, sizeof(buf), "; spliced at the root (tail dropped): %zu points (want %zu) %s; root already passed: root then branch stamped now %s", spliced.points.size(), splice_want.size(), splice_same ? "in order" : "differ", late_ok ? "yes" : "no");
+    detail += buf;
     report("K8", pass, detail);
 }
 

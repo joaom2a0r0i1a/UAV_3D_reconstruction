@@ -214,6 +214,9 @@ class KAEP {
     int trajectory_id_counter_;
     int best_trajectory_id_counter_;
     int collision_id_counter_;
+    int bounds_rejects_ = 0;
+    mutable int unknown_rejects_ = 0;
+    mutable int obstacle_rejects_ = 0;
     int iteration_;
     double rotate_ms_ = 0.0;
 

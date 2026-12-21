@@ -44,8 +44,8 @@ path:
   global_lambda2: 0.05         # (tuning factor)
   max_acceleration_iterations: 3
   edge_duration: 2.0           # [s] states per edge = edge_duration / 0.1
-  optimistic_iterations: 5     # replans whose collision check lets unknown cells pass
-  replan_time_left: 5.7        # [s] replan when the tracker has this much trajectory left: MPC braking onset 1.84 s + KAEP planning time p95 3.84 s
+  optimistic_iterations: -1    # replans whose collision check lets unknown intermediate cells pass (-1: all, as the RA-L code checked the end state only; the end state must be known)
+  replan_time_left: 1.6        # [s] plan the next branch when the root (end of the committed part) is this far ahead in planned time: 1 s MPC preview of the next edge's acceleration step + KAEP planning time p95 0.48 s + send; under one edge, so replans never chain
   recovery_enabled: true       # in-planner backtrack on | off
   recovery_boxed_deadline: 4.0 # [s]
   recovery_min_tree: 10        # tree size still counted as boxed in

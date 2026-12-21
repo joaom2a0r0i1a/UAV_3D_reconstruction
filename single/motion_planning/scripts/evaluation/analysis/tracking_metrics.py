@@ -12,18 +12,26 @@ Sources in the bag:
              Point i of a trajectory is planned for header.stamp + i * dt. A trajectory is active from the time it
              was published until the next one is published; after its last point the plan holds that point.
   commanded  <ns>/control_manager/tracker_cmd (the MPC tracker's state)
+  reference  <ns>/control_manager/mpc_tracker/current_trajectory_point (the trajectory sample the tracker is at, each
+             sample taken at the time it first appears)
   flown      <ns>/estimation_manager/uav_state
   map        <ns>/voxblox_node/mesh (every block's latest mesh, vertices decoded as voxblox_rviz_plugin does)
   timing     /rosout lines of <ns>/planner_node: "Replan planning time X ms", "Edge generation X us per state"
 
 Switch checks, at every replan switch s (the publish time of every trajectory after the first), over [s - 1, s + 1]:
   a  consecutive commanded positions never jump more than A_JUMP_M; every old point still unflown at s (planned
-     time >= s) is commanded within A_TIME_S of its planned time: the commanded position comes within A_DIST_M of
-     the point at a time within A_TIME_S of its planned time (only the distance counts where the plan is slower
-     than A_SLOW_MPS, where the time of closest approach is not defined)
-  b  the commanded speed never drops more than B_DROP_MPS below the slowest planned speed within B_PLAN_S of
-     the same time, so a plan that slows there itself is no drop
-  c  the commanded heading changes at most C_HEADING_RAD per C_STEP_S, wrap-aware
+     time >= s) is commanded within A_TIME_S of its planned time: the tracker's reference comes within A_DIST_M of
+     the point at a time within A_TIME_S of its planned time (where the plan is slower than A_SLOW_MPS, at its
+     planned time). The reference, not the MPC state, because the MPC leaves an infeasible plan (an acceleration
+     step, a speed at the MRS limit) by up to 0.54 s whether or not a switch happens there. Points planned after
+     the recorded reference ends (the run stopped at its time limit) are not judged, nor points after the root the
+     planner logged for the old trajectory ("Sent root at planned time T"): they are its tentative tail, which a
+     send replaces by design. A run without root lines has every old point judged.
+  b  the commanded speed never drops more than B_DROP_MPS below the slowest planned speed from B_LAG_S before to
+     B_ANTICIPATION_S after the same time, so a plan that slows within the MPC's reach is no drop: it lags an
+     acceleration step by up to B_LAG_S and starts braking for a planned stop up to B_ANTICIPATION_S ahead
+  c  the commanded heading changes at most C_HEADING_RAD per C_STEP_S, wrap-aware (the MRS heading speed limit, which
+     the MPC itself overshoots by up to C_MPC_OVERSHOOT when it saturates, with no switch near: 0.2005 measured)
 """
 import math
 import os
@@ -38,10 +46,13 @@ A_JUMP_M = 0.05
 A_TIME_S = 0.1
 A_DIST_M = 0.1
 A_SLOW_MPS = 0.2
-A_SEARCH_S = 0.5
+A_SAMPLE_S = 0.01
 B_DROP_MPS = 0.1
-B_PLAN_S = 0.3
+B_LAG_S = 0.6
+B_ANTICIPATION_S = 1.9
+B_PLAN_SAMPLES = 26
 C_HEADING_RAD = 0.2
+C_MPC_OVERSHOOT = 0.01 * C_HEADING_RAD
 C_STEP_S = 0.1
 SWITCH_WINDOW_S = 1.0
 GRAVITY = 9.81
@@ -63,6 +74,8 @@ PLANNER_NODE = '/planner_node'
 BAG_RE = re.compile(r'\[FLAG\] Rosbag: (\S+)')
 REPLAN_RE = re.compile(r'Replan planning time ([0-9.]+) ms')
 EDGE_RE = re.compile(r'Edge generation ([0-9.]+) us per state')
+ROOT_RE = re.compile(r'Sent root at planned time ([0-9.]+)')
+ROOT_MATCH_S = 0.5
 MESH_CONV = 2.0 / 65535.0
 
 
@@ -99,14 +112,15 @@ class Run:
     def __init__(self, run):
         self.name = os.path.join(os.path.basename(os.path.dirname(os.path.abspath(run))), os.path.basename(os.path.abspath(run)))
         self.sent = []
-        cmd, state, edge, replan = [], [], [], []
+        cmd, ref, state, edge, replan, roots = [], [], [], [], [], []
         blocks = {}
         with rosbag.Bag(bag_of(run)) as bag:
             t_sent = topic_ending(bag, '/sent_trajectory_out')
             t_cmd = topic_ending(bag, '/control_manager/tracker_cmd')
+            t_ref = topic_ending(bag, '/mpc_tracker/current_trajectory_point')
             t_state = topic_ending(bag, '/estimation_manager/uav_state')
             t_mesh = topic_ending(bag, '/voxblox_node/mesh')
-            topics = [t for t in (t_sent, t_cmd, t_state, t_mesh, '/rosout') if t]
+            topics = [t for t in (t_sent, t_cmd, t_ref, t_state, t_mesh, '/rosout') if t]
             for topic, msg, t in bag.read_messages(topics=topics):
                 if topic == t_sent:
                     pts = np.array([[p.position.x, p.position.y, p.position.z, p.heading] for p in msg.points])
@@ -115,6 +129,10 @@ class Run:
                     cmd.append([msg.header.stamp.to_sec(), msg.position.x, msg.position.y, msg.position.z,
                                 msg.velocity.x, msg.velocity.y, msg.velocity.z,
                                 msg.acceleration.x, msg.acceleration.y, msg.acceleration.z, msg.heading])
+                elif topic == t_ref:
+                    p = msg.pose.position
+                    if not ref or (p.x, p.y, p.z) != tuple(ref[-1][1:]):
+                        ref.append([msg.header.stamp.to_sec(), p.x, p.y, p.z])
                 elif topic == t_state:
                     p, v, q = msg.pose.position, msg.velocity.linear, msg.pose.orientation
                     state.append([msg.header.stamp.to_sec(), p.x, p.y, p.z, v.x, v.y, v.z, yaw_of(q), tilt_of(q)])
@@ -134,7 +152,12 @@ class Run:
                     m = REPLAN_RE.search(msg.msg)
                     if m:
                         replan.append(float(m.group(1)))
+                    m = ROOT_RE.search(msg.msg)
+                    if m:
+                        roots.append((t.to_sec(), float(m.group(1))))
         self.cmd = np.array(cmd) if cmd else np.zeros((0, 11))
+        self.roots = roots
+        self.ref = np.array(ref) if ref else np.zeros((0, 4))
         self.state = np.array(state) if state else np.zeros((0, 9))
         self.edge_us = edge
         self.replan_ms = replan
@@ -146,6 +169,13 @@ class Run:
             self.t_end = max(last[0], last[1] + last[2] * (len(last[3]) - 1))
         else:
             self.t_begin = self.t_end = None
+
+    def committed_until(self, k):
+        """Planned time of the root the planner logged for send k (the end of its committed part, after which the
+        tail is tentative); infinity when it logged none (a send with no tail, as before root lines existed)."""
+        pub = self.sent[k][0]
+        near = [root for when, root in self.roots if abs(when - pub) <= ROOT_MATCH_S]
+        return near[0] if near else np.inf
 
     def active(self, t):
         k = -1
@@ -179,6 +209,13 @@ class Run:
         out[:, 6] = wrap(np.interp(times, c[:, 0], np.unwrap(c[:, 10])))
         return out
 
+    def reference(self, times):
+        """The tracker's reference position at each time, linear between its samples; NaN when the bag has none."""
+        r = self.ref
+        if len(r) < 2:
+            return np.full((len(times), 3), np.nan)
+        return np.stack([np.interp(times, r[:, 0], r[:, 1 + j]) for j in range(3)], axis=1)
+
 
 def planned_speed(run, times):
     h = 0.5 * PLAN_SAMPLE_S
@@ -190,7 +227,7 @@ def planned_speed(run, times):
 def switch_checks(run):
     """Per-run values of the three switch checks, as a dict."""
     res = {'switches': max(0, len(run.sent) - 1), 'jump': 0.0, 'old_points': 0, 'old_missed': 0,
-           'worst_dt': 0.0, 'worst_dist': 0.0, 'drop': 0.0, 'heading_step': 0.0}
+           'worst_dist': 0.0, 'drop': 0.0, 'heading_step': 0.0}
     if res['switches'] == 0 or len(run.cmd) < 2:
         return res
     c = run.cmd
@@ -202,21 +239,19 @@ def switch_checks(run):
             res['jump'] = max(res['jump'], float(np.max(np.linalg.norm(np.diff(cw[:, 1:4], axis=0), axis=1))))
         _, t0, dt, pts = run.sent[k - 1]
         tau = t0 + dt * np.arange(len(pts))
-        for i in np.nonzero(tau >= s)[0]:
+        recorded_until = run.ref[-1, 0] - A_TIME_S if len(run.ref) else np.inf
+        committed = run.committed_until(k - 1) + 1e-6
+        for i in np.nonzero((tau >= s) & (tau <= recorded_until) & (tau <= committed))[0]:
             res['old_points'] += 1
-            ts = np.linspace(tau[i] - A_SEARCH_S, tau[i] + A_SEARCH_S, int(2 * A_SEARCH_S / 0.01) + 1)
-            d = np.linalg.norm(run.commanded(ts)[:, :3] - pts[i, :3], axis=1)
-            j = int(np.argmin(d))
             speed = planned_speed(run, np.array([tau[i]]))[0]
-            late = abs(ts[j] - tau[i]) if speed >= A_SLOW_MPS else 0.0
-            dist = float(d[j]) if speed >= A_SLOW_MPS else float(np.linalg.norm(run.commanded(np.array([tau[i]]))[0, :3] - pts[i, :3]))
-            res['worst_dt'] = max(res['worst_dt'], late)
+            ts = np.arange(tau[i] - A_TIME_S, tau[i] + A_TIME_S + 1e-9, A_SAMPLE_S) if speed >= A_SLOW_MPS else np.array([tau[i]])
+            dist = float(np.min(np.linalg.norm(run.reference(ts) - pts[i, :3], axis=1)))
             res['worst_dist'] = max(res['worst_dist'], dist)
-            if late > A_TIME_S + 1e-9 or dist > A_DIST_M:
+            if not dist <= A_DIST_M:
                 res['old_missed'] += 1
         tw = cw[:, 0]
         if len(tw):
-            offsets = np.linspace(-B_PLAN_S, B_PLAN_S, 7)
+            offsets = np.linspace(-B_LAG_S, B_ANTICIPATION_S, B_PLAN_SAMPLES)
             v_plan = np.min(np.stack([planned_speed(run, tw + o) for o in offsets]), axis=0)
             v_cmd = np.linalg.norm(cw[:, 4:7], axis=1)
             res['drop'] = max(res['drop'], float(np.nanmax(v_plan - v_cmd)))
@@ -230,7 +265,7 @@ def switch_checks(run):
 def switch_verdicts(res):
     a = res['switches'] > 0 and res['jump'] <= A_JUMP_M and res['old_missed'] == 0
     b = res['switches'] > 0 and res['drop'] <= B_DROP_MPS
-    c = res['switches'] > 0 and res['heading_step'] <= C_HEADING_RAD + 1e-9
+    c = res['switches'] > 0 and res['heading_step'] <= C_HEADING_RAD + C_MPC_OVERSHOOT
     return a, b, c
 
 
@@ -239,10 +274,11 @@ def switch_lines(run, res):
     word = lambda ok: 'PASS' if ok else 'FAIL'
     return [
         '%s: %d switches' % (run.name, res['switches']),
-        '  a %s: max commanded jump %.3f m (limit %.2f); old unflown points missed %d of %d (worst %.3f s late, worst %.3f m off; limits %.1f s, %.1f m)'
-        % (word(a), res['jump'], A_JUMP_M, res['old_missed'], res['old_points'], res['worst_dt'], res['worst_dist'], A_TIME_S, A_DIST_M),
+        '  a %s: max commanded jump %.3f m (limit %.2f); old unflown points missed %d of %d (worst %.3f m from the tracker reference within %.1f s of the planned time; limit %.1f m)%s'
+        % (word(a), res['jump'], A_JUMP_M, res['old_missed'], res['old_points'], res['worst_dist'], A_TIME_S, A_DIST_M,
+           '' if len(run.ref) >= 2 else '; no tracker reference in the bag'),
         '  b %s: worst commanded speed drop below the plan %.3f m/s (limit %.1f)' % (word(b), res['drop'], B_DROP_MPS),
-        '  c %s: worst commanded heading change %.3f rad per %.1f s (limit %.1f)' % (word(c), res['heading_step'], C_STEP_S, C_HEADING_RAD),
+        '  c %s: worst commanded heading change %.4f rad per %.1f s (limit %.1f + MPC overshoot %.3f)' % (word(c), res['heading_step'], C_STEP_S, C_HEADING_RAD, C_MPC_OVERSHOOT),
     ]
 
 
