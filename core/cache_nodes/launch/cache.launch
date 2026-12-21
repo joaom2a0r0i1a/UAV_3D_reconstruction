@@ -34,6 +34,7 @@
       <!-- Subscribers -->
       <remap from="~tree_node_in" to="tree_node" />
       <remap from="~uav_state_in" to="estimation_manager/uav_state" />
+      <remap from="~status_out" to="mrs_uav_status/display_string" />
 
       <!-- Service Servers -->
       <remap from="~best_node_in" to="~best_node" />

@@ -526,6 +526,7 @@ void KRH_NBVP::callbackUavState(const mrs_msgs::UavState::ConstPtr msg) {
     double yaw = mrs_lib::getYaw(uav_pose);
     pose = {uav_pose.position.x, uav_pose.position.y, uav_pose.position.z, yaw};
     velocity = {uav_velocity.linear.x, uav_velocity.linear.y, uav_velocity.linear.z};
+    planner_helpers::publishSpeed(pub_status, velocity, shown_speed_);
 }
 
 void KRH_NBVP::timerMain(const ros::TimerEvent& event) {

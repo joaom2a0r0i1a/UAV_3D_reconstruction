@@ -5,6 +5,7 @@
 
 #include <vector>
 #include <memory>
+#include <optional>
 #include <string>
 #include <cstdint>
 #include <functional>
@@ -69,6 +70,8 @@ void visualize_kino_tree(ros::Publisher& pub_markers, const std::string& frame_i
                          const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>>& edges);
 void publishStatus(ros::Publisher& pub_status, const std::string& planner, const std::string& scope,
                    const std::string& mode, const mrs_msgs::Reference* target);
+// Shows the UAV speed (m/s, 2 decimals) when its rounded value differs from shown.
+void publishSpeed(ros::Publisher& pub_status, const Eigen::Vector3d& velocity, std::optional<double>& shown);
 
 /*               GAIN BENCHMARK              */
 

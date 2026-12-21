@@ -389,6 +389,19 @@ void publishStatus(ros::Publisher& pub_status, const std::string& planner, const
     }
 }
 
+void publishSpeed(ros::Publisher& pub_status, const Eigen::Vector3d& velocity, std::optional<double>& shown) {
+    const double speed = std::round(velocity.norm() * 100.0) / 100.0;
+    if (shown == speed) {
+        return;
+    }
+    shown = speed;
+    std::ostringstream text;
+    text << std::fixed << std::setprecision(2) << "-id planner_speed -p speed " << speed << " m/s";
+    std_msgs::String status;
+    status.data = text.str();
+    pub_status.publish(status);
+}
+
 // Nodes shallow first plus root
 namespace {
 struct DepthContext {

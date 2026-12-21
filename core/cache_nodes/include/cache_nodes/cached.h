@@ -3,6 +3,7 @@
 
 #include <ros/ros.h>
 #include <ros/callback_queue.h>
+#include <std_msgs/String.h>
 #include <visualization_msgs/Marker.h>
 #include <visualization_msgs/MarkerArray.h>
 #include <mrs_msgs/UavState.h>
@@ -50,6 +51,7 @@ class Cached {
     void callbackLocalPose(const geometry_msgs::PoseStamped::ConstPtr& msg);
     void callbackOffset(const geometry_msgs::Point::ConstPtr& msg);
     void timerReevaluate(const ros::TimerEvent&);
+    void timerStatus(const ros::TimerEvent&);
     void callbackGain(const cache_nodes::Node::ConstPtr& msg);
     bool callbackBestNode(cache_nodes::BestNode::Request& req, cache_nodes::BestNode::Response& res);
 
@@ -80,6 +82,8 @@ class Cached {
     ros::Subscriber sub_offset_rw;
 
     ros::Timer reevaluate_timer;
+    ros::Timer status_timer;
+    ros::Publisher pub_status;
 
     bool use_ns_prefix_ = true;
 

@@ -25,6 +25,7 @@
 #include <minkindr_conversions/kindr_msg.h>
 
 #include <Eigen/Core>
+#include <optional>
 #include <rrt_construction/kino_rrt_star_kd.h>
 #include "motion_planning/kino_reference.h"
 #include <gain_evaluation/gain_evaluator.h>
@@ -211,6 +212,7 @@ class KRH_NBVP {
     ros::Publisher pub_frustum;
     ros::Publisher pub_voxels;
     ros::Publisher pub_status;
+    std::optional<double> shown_speed_;
 
     // Service servers
     ros::ServiceServer ss_start;

@@ -56,6 +56,8 @@ Cached::Cached(ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     GetTransformation();
 
     reevaluate_timer = nh.createTimer(ros::Duration(5), &Cached::timerReevaluate, this);
+    pub_status = nh_private_.advertise<std_msgs::String>("status_out", 1, true);
+    status_timer = nh.createTimer(ros::Duration(1), &Cached::timerStatus, this);
 
     fast_spinner_ = std::make_unique<ros::AsyncSpinner>(1, &fast_queue_);
     fast_spinner_->start();
@@ -145,6 +147,17 @@ void Cached::timerReevaluate(const ros::TimerEvent&) {
     ROS_INFO("[Cached]: Nodes in the RTree After: %lu", numNodesAfter);
 
     ROS_INFO("Reevaluate Done");
+}
+
+void Cached::timerStatus(const ros::TimerEvent&) {
+    size_t stored;
+    {
+        std::lock_guard<std::mutex> lock(rtree_mutex_);
+        stored = rtree.size();
+    }
+    std_msgs::String status;
+    status.data = "-id cached -p cached " + std::to_string(stored) + " nodes";
+    pub_status.publish(status);
 }
 
 void Cached::callbackGain(const cache_nodes::Node::ConstPtr& msg) {
