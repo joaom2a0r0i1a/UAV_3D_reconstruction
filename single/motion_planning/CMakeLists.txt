@@ -11,6 +11,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 ##                             C++
 ## --------------------------------------------------------------
 
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
 #add_compile_options("-g")
 add_compile_options("-O3")
 #add_compile_options("-O0")
