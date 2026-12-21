@@ -26,7 +26,7 @@ bool send(mrs_lib::ServiceClientHandler<mrs_msgs::TrajectoryReferenceSrv>& clien
 
 // external(mrs_uav_trackers): the MPC repeats a trajectory's last point over its horizon and brakes toward it.
 constexpr double kTailMaxSec = 5.0;
-// external(mrs_uav_trackers): the MPC starts braking up to this long before a held reference end (worst measured onset).
+// external(mrs_uav_trackers): the MPC starts braking up to this long before a held reference end.
 constexpr double kReplanLeadSec = 1.84;
 
 

@@ -152,7 +152,6 @@ class kino_rrt_star {
 
     static TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch, int spliceIndex);
 
-    // external(mrs_uav_trackers): the tracker restarts its clock at the first point, so a reference sent at t starts at t.
     static TimedReference resampleReference(const TimedReference& reference, double t);
 
     void copyBranchTo(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory, Trajectory*& nextBestTrajectory);
