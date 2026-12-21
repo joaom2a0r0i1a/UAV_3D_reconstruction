@@ -221,6 +221,13 @@ void KAEP::planStep() {
         KinoRRTStar.clearKDTree();
         clearMarkers();
         globalPlanner(GlobalFrontiers, best_global_trajectory);
+        if (restart_from_rest_) {
+            restart_from_rest_ = false;
+            next_start = timeline_.holdEnd().point;
+            KinoRRTStar.clearKDTree();
+            clearMarkers();
+            globalPlanner(GlobalFrontiers, best_global_trajectory);
+        }
         if (retreating_) {
             return;
         }
@@ -506,12 +513,22 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
     collision_id_counter_ = 0;
     int m = 0;
     ros::WallTime gplan_start_ = ros::WallTime::now();
+    const bool moving_root = !reset_velocity && global_root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
     while (m < N_min_nodes || all_global_goals.size() <= 0) {
+        uav_state_queue_.callAvailable(ros::WallDuration(0.0));
+        if (moving_root && timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm())) {
+            ROS_WARN("[KAEP]: UAV stopped at the sent reference end after %.1fs (global tree=%d); rebuilding the global tree from rest", (ros::WallTime::now() - gplan_start_).toSec(), m);
+            reset_velocity = true;
+            restart_from_rest_ = true;
+            publishStatus("rebuild from rest");
+            return;
+        }
+
         // Backtrack When Stuck
         const double gplan_elapsed = (ros::WallTime::now() - gplan_start_).toSec();
         const bool g_boxed = gplan_elapsed > recovery_boxed_deadline_ && m < recovery_min_tree_;
         const bool g_timed = gplan_elapsed > recovery_timeout_;
-        if (recovery_enabled_ && (g_boxed || g_timed)) {
+        if (recovery_enabled_ && !moving_root && (g_boxed || g_timed)) {
             if (!executed_path_.empty()) {
                 executed_path_.pop_back();
             }
