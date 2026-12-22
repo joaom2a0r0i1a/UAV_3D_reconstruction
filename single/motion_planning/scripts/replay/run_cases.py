@@ -11,6 +11,7 @@ cases.tsv columns: case, planner (KAEP | KRH_NBVP), flagged build (CASES/bin/<bu
 import argparse
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -218,6 +219,7 @@ def run():
         print("run_cases list: " + ("FAIL" if bad else "PASS"))
         sys.exit(1 if bad else 0)
 
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))
     master = start_master()
     try:
         return replay_mode(args, rows)

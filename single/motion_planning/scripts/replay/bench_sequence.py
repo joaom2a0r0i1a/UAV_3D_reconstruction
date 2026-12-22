@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Turn one behaviour replay into a KinoBench replay file: its sent references, moved into the bench box.
 
-Usage: bench_sequence.py RUN_DIR OUT    (RUN_DIR holds the replay's log.txt and sends.txt)
-The first reference gets a straight run-up from rest along its first velocity. OUT has one line per send:
+Usage: bench_sequence.py RUN_DIR CAPTURE OUT    (RUN_DIR holds the log.txt and sends.txt of CAPTURE's replay)
+The first reference is the one in flight at the capture, with its recorded root; it gets a straight run-up from rest along its first velocity. OUT has one line per send:
 send_offset t0_offset root_index dt n x y z heading ..., offsets in seconds from the first send.
 """
 import os
@@ -12,6 +12,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import judge  # noqa: E402
+import run_cases  # noqa: E402
 
 BOX_CENTRE = np.array([-33.5, 0.0])
 MIN_Z = 6.0
@@ -32,10 +33,10 @@ def run_up(points, dt):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         print(__doc__)
         sys.exit(2)
-    run_dir, out = sys.argv[1:]
+    run_dir, capture, out = sys.argv[1:]
     refs = [r for r in judge.read_references(os.path.join(run_dir, "sends.txt")) if len(r["points"])]
     roots = judge.root_times(os.path.join(run_dir, "log.txt"), refs)
     first = refs[0]
@@ -43,7 +44,9 @@ def main():
     lead = run_up(unflown, first["dt"])
     start = first["switch"] - len(lead) * first["dt"]
     refs[0] = dict(first, points=np.vstack([lead, unflown]), t0=start, switch=start)
-    root_index = [len(refs[0]["points"]) - 1] + [int(round((root - r["t0"]) / r["dt"])) for root, r in zip(roots, refs[1:])]
+    to_root = run_cases.time_to_root(capture)
+    roots.insert(0, start + (len(refs[0]["points"]) - 1) * first["dt"] if to_root is None else first["switch"] + to_root)
+    root_index = [int(round((root - r["t0"]) / r["dt"])) for root, r in zip(roots, refs)]
     every = np.vstack([r["points"][:, :3] for r in refs])
     shift = np.zeros(4)
     shift[:2] = BOX_CENTRE - (every.min(0) + every.max(0))[:2] / 2
