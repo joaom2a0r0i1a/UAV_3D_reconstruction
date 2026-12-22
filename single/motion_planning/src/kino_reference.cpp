@@ -120,6 +120,20 @@ void Timeline::sent(const Send& send, const mrs_msgs::TrackerStatus& status, con
     sent_at_ = when;
 }
 
+TimelineState Timeline::state() const {
+    return {sent_, root_index_, holding_end_, tail_ends_, sent_length_, sent_index_, sent_at_.toSec()};
+}
+
+void Timeline::restore(const TimelineState& state) {
+    sent_ = state.sent;
+    root_index_ = state.root_index;
+    holding_end_ = state.holding_end;
+    tail_ends_ = state.tail_ends;
+    sent_length_ = state.sent_length;
+    sent_index_ = state.sent_index;
+    sent_at_ = ros::Time(state.sent_at);
+}
+
 void Timeline::reset() {
     sent_ = kino_rrt_star::TimedReference();
     root_index_ = -1;

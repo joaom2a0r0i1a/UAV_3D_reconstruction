@@ -136,7 +136,73 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     /* Timer */
     timer_main = nh_private_.createTimer(ros::Duration(1.0 / timer_main_rate), &KAEP::timerMain, this);
 
+    replay_.load(nh_private_, [this] { return replayState(); });
+
     is_initialized = true;
+}
+
+planner_replay::State KAEP::replayState() const {
+    planner_replay::State state;
+    state.planner = "KAEP";
+    state.planner_state = state_;
+    state.iteration = iteration_;
+    state.reset_velocity = reset_velocity;
+    state.goto_global = goto_global_planning;
+    state.goto_active = goto_active_;
+    state.retreating = retreating_;
+    state.restart_from_rest = restart_from_rest_;
+    state.g_zero = g_zero;
+    state.has_waypoint = static_cast<bool>(current_waypoint_);
+    if (current_waypoint_) {
+        state.waypoint = {current_waypoint_->position.x, current_waypoint_->position.y, current_waypoint_->position.z, current_waypoint_->heading};
+    }
+    state.next_start = next_start;
+    state.next_start_velocity = next_start_velocity_;
+    state.next_start_heading_rate = next_start_heading_rate_;
+    state.pose = pose;
+    state.velocity = velocity;
+    state.executed_path = executed_path_;
+    state.best_branch = planner_replay::copyBranch(best_branch);
+    state.timeline = timeline_.state();
+    state.camera_translation = T_C_B.getPosition().cast<double>();
+    const auto q = T_C_B.getRotation().toImplementation();
+    state.camera_rotation_xyzw = Eigen::Vector4d(q.x(), q.y(), q.z(), q.w());
+    state.tracker = control_manager_diag.tracker_status;
+    return state;
+}
+
+void KAEP::startReplay(const std::string& capture_dir, double time_scale) {
+    planner_replay::State state = replay_.startReplay(capture_dir, time_scale);
+    state_ = static_cast<State_t>(state.planner_state);
+    iteration_ = state.iteration;
+    reset_velocity = state.reset_velocity;
+    goto_global_planning = state.goto_global;
+    goto_active_ = state.goto_active;
+    retreating_ = state.retreating;
+    restart_from_rest_ = state.restart_from_rest;
+    g_zero = state.g_zero;
+    if (state.has_waypoint) {
+        current_waypoint_ = std::make_unique<mrs_msgs::Reference>();
+        current_waypoint_->position.x = state.waypoint[0];
+        current_waypoint_->position.y = state.waypoint[1];
+        current_waypoint_->position.z = state.waypoint[2];
+        current_waypoint_->heading = state.waypoint[3];
+    }
+    next_start = state.next_start;
+    next_start_velocity_ = state.next_start_velocity;
+    next_start_heading_rate_ = state.next_start_heading_rate;
+    pose = state.pose;
+    velocity = state.velocity;
+    executed_path_ = state.executed_path;
+    best_branch = std::move(state.best_branch);
+    next_best_trajectory = nullptr;
+    timeline_.restore(state.timeline);
+    const Eigen::Vector4d& q = state.camera_rotation_xyzw;
+    T_C_B = voxblox::Transformation(voxblox::Quaternion(q[3], q[0], q[1], q[2]), state.camera_translation.cast<voxblox::FloatingPoint>());
+    T_B_C = T_C_B.inverse();
+    segment_evaluator.setCameraExtrinsics(T_C_B);
+    set_variables = true;
+    control_manager_diag.tracker_status = state.tracker;
 }
 
 double KAEP::getMapDistance(const Eigen::Vector3d& position) const {
@@ -293,13 +359,13 @@ void KAEP::localPlanner() {
     int j = 1;
     collision_id_counter_ = 0;
     int expanded_num_nodes = 0;
-    ros::WallTime plan_start_ = ros::WallTime::now();
+    double plan_start_ = replay_.wallNow();
     const bool moving_root = !reset_velocity && root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
     while (j < N_max || best_score_ <= g_zero) {
-        uav_state_queue_.callAvailable(ros::WallDuration(0.0));
+        replay_.poll(uav_state_queue_, pose, velocity);
         const bool no_edge = j == 1 && timeline_.timeToRoot(ros::Time::now().toSec()) <= 0.0;
         if (moving_root && (no_edge || timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm()))) {
-            ROS_WARN("[KAEP]: %s after %.1fs (tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", (ros::WallTime::now() - plan_start_).toSec(), j, root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, root_ptr->TrajectoryPoints.back()->point.head<3>()));
+            ROS_WARN("[KAEP]: %s after %.1fs (tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", replay_.wallNow() - plan_start_, j, root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, root_ptr->TrajectoryPoints.back()->point.head<3>()));
             reset_velocity = true;
             restart_from_rest_ = true;
             best_branch.clear();
@@ -308,7 +374,7 @@ void KAEP::localPlanner() {
         }
 
         // Backtrack When Stuck
-        const double plan_elapsed = (ros::WallTime::now() - plan_start_).toSec();
+        const double plan_elapsed = replay_.wallNow() - plan_start_;
         const bool boxed_in  = plan_elapsed > recovery_boxed_deadline_ && j < recovery_min_tree_;
         const bool timed_out = plan_elapsed > recovery_timeout_;
         if (recovery_enabled_ && !moving_root && (boxed_in || timed_out)) {
@@ -329,7 +395,7 @@ void KAEP::localPlanner() {
             ROS_INFO("[KAEP]: Backtrack Rotation");
             publishStatus("rotate");
             rotate();
-            plan_start_ = ros::WallTime::now();
+            plan_start_ = replay_.wallNow();
             collision_id_counter_ = 0;
         }
 
@@ -524,13 +590,13 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
 
     collision_id_counter_ = 0;
     int m = 0;
-    ros::WallTime gplan_start_ = ros::WallTime::now();
+    double gplan_start_ = replay_.wallNow();
     const bool moving_root = !reset_velocity && global_root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
     while (m < N_min_nodes || all_global_goals.size() <= 0) {
-        uav_state_queue_.callAvailable(ros::WallDuration(0.0));
+        replay_.poll(uav_state_queue_, pose, velocity);
         const bool no_edge = m == 0 && timeline_.timeToRoot(ros::Time::now().toSec()) <= 0.0;
         if (moving_root && (no_edge || timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm()))) {
-            ROS_WARN("[KAEP]: %s after %.1fs (global tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the global tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", (ros::WallTime::now() - gplan_start_).toSec(), m, global_root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, global_root_ptr->TrajectoryPoints.back()->point.head<3>()));
+            ROS_WARN("[KAEP]: %s after %.1fs (global tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the global tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", replay_.wallNow() - gplan_start_, m, global_root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, global_root_ptr->TrajectoryPoints.back()->point.head<3>()));
             reset_velocity = true;
             restart_from_rest_ = true;
             publishStatus("rebuild from rest");
@@ -538,7 +604,7 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
         }
 
         // Backtrack When Stuck
-        const double gplan_elapsed = (ros::WallTime::now() - gplan_start_).toSec();
+        const double gplan_elapsed = replay_.wallNow() - gplan_start_;
         const bool g_boxed = gplan_elapsed > recovery_boxed_deadline_ && m < recovery_min_tree_;
         const bool g_timed = gplan_elapsed > recovery_timeout_;
         if (recovery_enabled_ && !moving_root && (g_boxed || g_timed)) {
@@ -559,7 +625,7 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
             ROS_INFO("[KAEP]: Backtrack Rotation");
             publishStatus("rotate");
             rotate();
-            gplan_start_ = ros::WallTime::now();
+            gplan_start_ = replay_.wallNow();
             collision_id_counter_ = 0;
         }
         Eigen::Vector3d global_rand_point;
@@ -627,20 +693,17 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
 }
 
 void KAEP::getGlobalFrontiers(std::vector<Eigen::Vector3d>& GlobalFrontiers) {
-    cache_nodes::BestNode srv;
-    srv.request.threshold = g_zero;
-    GlobalFrontiers.clear();
-    if (sc_best_node.call(srv)) {
-        double best_global_gain = -1.0;
-        Eigen::Vector3d best_global_frontier = Eigen::Vector3d::Zero();
-        for (int i = 0; i < srv.response.best_node.size(); ++i) {
-            Eigen::Vector3d frontier;
-            frontier[0] = srv.response.best_node[i].x;
-            frontier[1] = srv.response.best_node[i].y;
-            frontier[2] = srv.response.best_node[i].z;
-            GlobalFrontiers.push_back(frontier);
+    GlobalFrontiers = replay_.frontiers([this] {
+        cache_nodes::BestNode srv;
+        srv.request.threshold = g_zero;
+        std::vector<Eigen::Vector3d> frontiers;
+        if (sc_best_node.call(srv)) {
+            for (int i = 0; i < srv.response.best_node.size(); ++i) {
+                frontiers.emplace_back(srv.response.best_node[i].x, srv.response.best_node[i].y, srv.response.best_node[i].z);
+            }
         }
-    }
+        return frontiers;
+    });
 }
 
 bool KAEP::getGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, kino_rrt_star::Trajectory* trajectory) {
@@ -765,7 +828,7 @@ void KAEP::initialize(mrs_msgs::ReferenceStamped initial_reference) {
 }
 
 void KAEP::rotate() {
-    const ros::WallTime rotate_t0 = ros::WallTime::now();
+    const double rotate_t0 = replay_.wallNow();
     mrs_msgs::ReferenceStamped initial_reference;
     initial_reference.header.frame_id = "uav1/" + frame_id;
     initial_reference.header.stamp = ros::Time::now();
@@ -778,11 +841,11 @@ void KAEP::rotate() {
         initial_reference.reference.heading = pose[3] + M_PI * i;
         pub_initial_reference.publish(initial_reference);
         // Max yaw rate is 2.0 rad/s so we wait 0.2*M_PI seconds between points
-        ros::Duration(0.4 * M_PI).sleep();
+        replay_.sleep(0.4 * M_PI);
     }
     timeline_.reset();
     reset_velocity = true;
-    rotate_ms_ += (ros::WallTime::now() - rotate_t0).toSec() * 1000.0;
+    rotate_ms_ += (replay_.wallNow() - rotate_t0) * 1000.0;
 }
 
 bool KAEP::callbackStart(std_srvs::Trigger::Request& req, std_srvs::Trigger::Response& res) {
@@ -871,8 +934,8 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
     /* prerequsities //{ */
 
     uav_state_queue_.callAvailable(ros::WallDuration(0.0));
-    const bool got_control_manager_diag = sub_control_manager_diag.hasMsg() && (ros::Time::now() - sub_control_manager_diag.lastMsgTime()).toSec() < 2.0;
-    const bool got_uav_state = sub_uav_state.hasMsg() && (ros::Time::now() - sub_uav_state.lastMsgTime()).toSec() < 2.0;
+    const bool got_control_manager_diag = replay_.replaying() || (sub_control_manager_diag.hasMsg() && (ros::Time::now() - sub_control_manager_diag.lastMsgTime()).toSec() < 2.0);
+    const bool got_uav_state = replay_.replaying() || (sub_uav_state.hasMsg() && (ros::Time::now() - sub_uav_state.lastMsgTime()).toSec() < 2.0);
 
     if (!got_control_manager_diag || !got_uav_state) {
         ROS_INFO_THROTTLE(1.0, "[KAEP]: waiting for data: ControlManager diag = %s, UavState = %s", got_control_manager_diag ? "TRUE" : "FALSE", got_uav_state ? "TRUE" : "FALSE");
@@ -925,7 +988,9 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 const ros::WallTime plan_t0 = ros::WallTime::now();
                 rotate_ms_ = 0.0;
                 KinoRRTStar.resetEdgeStats();
+                replay_.beginReplan(voxblox_server_);
                 planStep();
+                replay_.endReplan();
                 const double step_ms = (ros::WallTime::now() - plan_t0).toSec() * 1000.0;
                 const long edge_states = KinoRRTStar.edgeStates();
                 ROS_INFO("[KAEP]: Replan planning time %.1f ms", step_ms - rotate_ms_);
@@ -962,7 +1027,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 timeline_.reset();
                 goto_active_ = true;
 
-                ros::Duration(1).sleep();
+                replay_.sleep(1.0);
 
                 changeState(STATE_MOVING);
                 break;
@@ -1046,7 +1111,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 pub_reference.publish(point);
             }
 
-            if (!kino_reference::send(sc_trajectory_reference, trajectory, pub_sent_trajectory, "KAEP")) {
+            if (!replay_.send(trajectory, [&] { return kino_reference::send(sc_trajectory_reference, trajectory, pub_sent_trajectory, "KAEP"); })) {
                 changeState(STATE_STOPPED);
                 return;
             }

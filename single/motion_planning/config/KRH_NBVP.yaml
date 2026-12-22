@@ -43,3 +43,10 @@ path:
   recovery_min_tree: 10        # tree size still counted as boxed in
   recovery_timeout: 12.0       # [s]
 
+replay:
+  capture: false
+  capture_dir: "/home/ros1/ros1_motion_ws/replay_cases/raw"
+  capture_after: 300.0         # [s] sim time
+  ring: 5                      # replans kept
+  freeze_every: 60.0           # [s] sim time
+

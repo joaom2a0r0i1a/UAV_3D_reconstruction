@@ -32,6 +32,7 @@
 #include <optional>
 #include <rrt_construction/kino_rrt_star_kd.h>
 #include "motion_planning/kino_reference.h"
+#include "motion_planning/planner_replay.h"
 #include <rrt_construction/kd_tree.h>
 #include <gain_evaluation/gain_evaluator.h>
 
@@ -78,6 +79,11 @@ class KAEP {
     void timerMain(const ros::TimerEvent& event);
 
     void changeState(const State_t new_state);
+
+    planner_replay::State replayState() const;
+    void startReplay(const std::string& capture_dir, double time_scale);
+    planner_replay::Session& replay() { return replay_; }
+    State_t state() const { return state_; }
 
     void visualize_node(const Eigen::Vector4d& pos, double size, const std::string& ns);
     void visualize_trajectory(kino_rrt_star::Trajectory* trajectory, const std::string& ns);
@@ -255,6 +261,8 @@ class KAEP {
 
     // Timers
     ros::Timer timer_main;
+
+    planner_replay::Session replay_;
 };
 
 #endif  // KAEP_H

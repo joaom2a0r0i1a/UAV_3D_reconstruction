@@ -119,6 +119,8 @@ class kino_rrt_star {
 
     void initializeKDTreeWithTrajectories(std::vector<std::unique_ptr<Trajectory>>& Trajectories);
 
+    static void seedSampling(unsigned seed);
+
     void computeSamplingDimensions(double radius, Eigen::Vector3d& result);
 
     void computeSamplingDimensionsYaw(double radius, Eigen::Vector4d& result);

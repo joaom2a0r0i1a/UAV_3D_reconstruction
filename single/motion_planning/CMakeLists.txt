@@ -81,6 +81,7 @@ add_library(RH_NBVP_lib
   src/KRH_NBVP/KRH_NBVP.cpp
   src/kino_reference.cpp
   src/planner_helpers.cpp
+  src/planner_replay.cpp
  )
 
  # Add library targets
@@ -94,6 +95,7 @@ add_library(KAEP_lib
   src/KAEP/KAEP.cpp
   src/kino_reference.cpp
   src/planner_helpers.cpp
+  src/planner_replay.cpp
   )
 
 add_library(KinoBench_lib

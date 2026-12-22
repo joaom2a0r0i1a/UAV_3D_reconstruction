@@ -49,8 +49,20 @@ struct Send {
 
 void logSend(const Send& send, size_t committed_states, size_t tail_states, const std::string& tag);
 
+struct TimelineState {
+    kino_rrt_star::TimedReference sent;
+    int root_index = -1;
+    bool holding_end = false;
+    std::vector<TailEnd> tail_ends;
+    int sent_length = 0;
+    int sent_index = 0;
+    double sent_at = 0.0;
+};
+
 class Timeline {
   public:
+    TimelineState state() const;
+    void restore(const TimelineState& state);
     Send next(double now, const std::vector<Eigen::Vector4d>& committed, const std::vector<const kino_rrt_star::Trajectory*>& tail = {}) const;
     void sent(const Send& send, const mrs_msgs::TrackerStatus& status, const ros::Time& when);
     void reset();
