@@ -5,7 +5,7 @@ Usage: judge.py CASE LOG SENDS    (CASE: lgl | drop | bnf | bwf | skip)
 LOG is the replay's console output (ROSCONSOLE_FORMAT '${time} ${message}'), SENDS the driver's
 reference file. Prints the events it read and 'BUG <case> <count>' or 'CLEAN <case>'; exit 1 on a bug.
 Rules: lgl C15, drop C18 within the replan lead, bwf C17 on any backtrack while the UAV moves,
-bnf behaviour.py's turnaround on the flown path, skip C4(a) on the first 0.2 s after a send.
+bnf behaviour.py's turnaround on the flown path, skip C4(a) on the unflown old points of the first 0.2 s after a send.
 """
 import math
 import re
@@ -161,9 +161,12 @@ def skipped_switches(refs, events):
         ts = ref["switch"]
         if any(prev["switch"] <= t <= ts and e in ("backtrack", "global_backtrack", "rotation") for t, e in events):
             continue
+        prev_end = prev["t0"] + (len(prev["points"]) - 1) * prev["dt"]
         worst = 0.0
         for k in range(int(round(SWITCH_WINDOW_S / FLOWN_DT_S)) + 1):
             t = ts + k * FLOWN_DT_S
+            if t > prev_end:
+                break
             old, _ = ref_state(prev, t)
             new, _ = ref_state(ref, t)
             if old is not None and new is not None:

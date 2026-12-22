@@ -23,7 +23,7 @@ struct Args {
     std::string out;
     double time_scale = 1.0;
     double start_delay = 0.0;
-    int extra_replans = 2;
+    int extra_replans = 1;
 };
 
 class Tracker {

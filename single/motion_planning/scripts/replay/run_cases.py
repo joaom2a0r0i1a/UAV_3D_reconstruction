@@ -15,11 +15,13 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import rosgraph
 import rosparam
+import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import judge  # noqa: E402
@@ -37,6 +39,7 @@ MIN_CAPTURES = 3
 REPLAY_TIMEOUT_S = 120
 MASTER_START_S = 15
 WORKERS = 16
+UPLOAD_LOCK = threading.Lock()
 
 
 def start_master():
@@ -116,13 +119,24 @@ def config_dir(cases_dir, mode, row):
     return HEAD_CONFIG if mode == "head" else os.path.join(cases_dir, "bin", row["build"], "config")
 
 
+def merge(into, params):
+    for key, value in params.items():
+        if isinstance(value, dict) and isinstance(into.get(key), dict):
+            merge(into[key], value)
+        else:
+            into[key] = value
+
+
 def upload_params(ns, capture, cfg_dir, planner):
-    for path in (os.path.join(capture, "..", "params.yaml"), os.path.join(capture, "params.yaml"),
-                 GAIN_CONFIG, os.path.join(cfg_dir, planner + ".yaml")):
-        if os.path.exists(path):
-            for params, sub in rosparam.load_file(path, default_namespace=ns):
-                rosparam.upload_params(sub, params)
-    rosparam.upload_params(ns, {"replay": {"capture": False}})
+    merged = {}
+    for path in (os.path.join(capture, "..", "params.yaml"), GAIN_CONFIG, os.path.join(cfg_dir, planner + ".yaml")):
+        with open(path) as f:
+            merge(merged, yaml.safe_load(f))
+    merged["replay"]["capture"] = False
+    with UPLOAD_LOCK:
+        rosparam.upload_params(ns, merged)
+        if rosparam.get_param(ns + "/replay/capture") is not False:
+            raise RuntimeError(f"replay parameters of {ns} did not arrive")
 
 
 def replay(binary, ns, capture, scale, delay, workdir):
@@ -157,6 +171,23 @@ def run_row(index, row, mode, cases_dir, keep):
         count, detail = judge.judge(row["case"], log, sends)
         results.append((scale, delay, count, detail))
     return row, results
+
+
+def report(done, cases_dir):
+    lines = []
+    verdict = {"bug_rows": 0, "clean_rows": 0, "broken": 0}
+    for row, results in done:
+        bugs = [r for r in results if r[2]]
+        broken = [r for r in results if r[2] is None]
+        verdict["broken"] += len(broken)
+        verdict["bug_rows" if bugs else "clean_rows"] += 1
+        name = f"{row['case']} {row['planner']} {os.path.relpath(row['capture'], cases_dir)}"
+        row_lines = [f"{name} scale {scale:.3f} delay {delay:.2f}: {'BROKEN ' + detail if count is None else ('BUG ' + str(count) if count else 'clean')}"
+                     for scale, delay, count, detail in results]
+        row_lines.append(f"{name}: {len(bugs)} of {len(results)} points show the bug, {len(broken)} broken")
+        print("\n".join(row_lines), flush=True)
+        lines += row_lines
+    return lines, verdict
 
 
 def run():
@@ -210,20 +241,9 @@ def replay_mode(args, rows):
     start = time.time()
     for repeat in range(args.repeat):
         with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            done = list(pool.map(lambda ir: run_row(ir[0] + 1000 * repeat, ir[1], args.mode, args.cases, keep), enumerate(selected)))
-        lines = []
-        verdict = {"bug_rows": 0, "clean_rows": 0, "broken": 0}
-        for row, results in done:
-            bugs = [r for r in results if r[2]]
-            broken = [r for r in results if r[2] is None]
-            verdict["broken"] += len(broken)
-            verdict["bug_rows" if bugs else "clean_rows"] += 1
-            name = f"{row['case']} {row['planner']} {os.path.relpath(row['capture'], args.cases)}"
-            for scale, delay, count, detail in results:
-                lines.append(f"{name} scale {scale:.3f} delay {delay:.2f}: {'BROKEN ' + detail if count is None else ('BUG ' + str(count) if count else 'clean')}")
-            lines.append(f"{name}: {len(bugs)} of {len(results)} points show the bug")
+            done = pool.map(lambda ir: run_row(ir[0] + 1000 * repeat, ir[1], args.mode, args.cases, keep), enumerate(selected))
+            lines, verdict = report(done, args.cases)
         outputs.append(lines)
-        print("\n".join(lines))
     elapsed = time.time() - start
     print(f"replays done in {elapsed:.1f} s; runs kept in {keep}")
     if args.repeat > 1:

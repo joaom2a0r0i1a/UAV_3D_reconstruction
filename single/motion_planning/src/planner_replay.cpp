@@ -14,6 +14,7 @@ namespace planner_replay {
 namespace {
 
 constexpr double kIdlePollSec = 1e-3;
+constexpr double kUntapedGrowth = 2e-3;
 constexpr unsigned kContinuationSeed = 1000003u;
 
 void writeNode(std::ostream& out, const kino_rrt_star::Node& node) {
@@ -273,8 +274,9 @@ void Session::poll(Eigen::Vector4d& pose, Eigen::Vector3d& velocity) {
     if (polls.size() >= 2) {
         step = std::max(kIdlePollSec, polls.back().wall - polls[polls.size() - 2].wall);
     }
-    wall_ += step * time_scale_;
-    setSim(ros::Time::now().toSec() + step * time_scale_);
+    step = std::max(step * time_scale_, kUntapedGrowth * (wall_ - plan_wall0_));
+    wall_ += step;
+    setSim(ros::Time::now().toSec() + step);
 }
 
 void Session::sleep(double seconds) {
