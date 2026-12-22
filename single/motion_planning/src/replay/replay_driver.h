@@ -6,6 +6,7 @@
 #include <mrs_msgs/ControlManagerDiagnostics.h>
 #include <mrs_msgs/TrajectoryReference.h>
 #include <mrs_msgs/UavState.h>
+#include "motion_planning/planner_replay.h"
 
 #include <Eigen/Core>
 #include <cmath>
@@ -29,29 +30,14 @@ struct Args {
 class Tracker {
   public:
     void load(double t0, double dt, const std::vector<Eigen::Vector4d>& points) {
-        t0_ = t0;
-        dt_ = dt;
-        points_ = points;
+        reference_.t0 = t0;
+        reference_.dt = dt;
+        reference_.points = points;
     }
 
     void state(double now, Eigen::Vector4d& pose, Eigen::Vector3d& velocity, mrs_msgs::TrackerStatus& status) const {
-        velocity.setZero();
-        status.have_goal = false;
-        status.tracking_trajectory = false;
-        if (points_.empty()) {
-            return;
-        }
-        const int n = static_cast<int>(points_.size());
-        const double s = std::max(0.0, (now - t0_) / dt_);
-        const int i = std::min(n - 1, static_cast<int>(std::floor(s)));
-        pose = points_[i];
-        if (i < n - 1) {
-            const double frac = s - i;
-            const Eigen::Vector4d& next = points_[i + 1];
-            pose.head<3>() += frac * (next.head<3>() - points_[i].head<3>());
-            pose[3] += frac * std::atan2(std::sin(next[3] - points_[i][3]), std::cos(next[3] - points_[i][3]));
-            velocity = (next.head<3>() - points_[i].head<3>()) / dt_;
-        }
+        const int n = static_cast<int>(reference_.points.size());
+        const int i = planner_replay::followReference(reference_, now, pose, velocity);
         status.have_goal = i < n - 1;
         status.tracking_trajectory = status.have_goal;
         status.trajectory_length = n;
@@ -59,9 +45,7 @@ class Tracker {
     }
 
   private:
-    double t0_ = 0.0;
-    double dt_ = 0.1;
-    std::vector<Eigen::Vector4d> points_;
+    kino_rrt_star::TimedReference reference_;
 };
 
 inline Args parseArgs(int argc, char** argv) {

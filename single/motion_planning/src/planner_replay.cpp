@@ -1,6 +1,7 @@
 #include "motion_planning/planner_replay.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -214,6 +215,26 @@ Tape readTape(std::istream& in) {
     return tape;
 }
 
+int followReference(const kino_rrt_star::TimedReference& reference, double now, Eigen::Vector4d& pose, Eigen::Vector3d& velocity) {
+    const std::vector<Eigen::Vector4d>& points = reference.points;
+    velocity.setZero();
+    if (points.empty()) {
+        return 0;
+    }
+    const int last = static_cast<int>(points.size()) - 1;
+    const double s = std::max(0.0, (now - reference.t0) / reference.dt);
+    const int i = static_cast<int>(std::min(static_cast<double>(last), std::floor(s)));
+    pose = points[i];
+    if (i < last) {
+        const double frac = s - i;
+        const Eigen::Vector4d& next = points[i + 1];
+        pose.head<3>() += frac * (next.head<3>() - points[i].head<3>());
+        pose[3] += frac * std::atan2(std::sin(next[3] - points[i][3]), std::cos(next[3] - points[i][3]));
+        velocity = (next.head<3>() - points[i].head<3>()) / reference.dt;
+    }
+    return i;
+}
+
 void Session::load(ros::NodeHandle& nh_private, const StateFn& state_fn) {
     state_fn_ = state_fn;
     bool capture = false;
@@ -276,7 +297,9 @@ void Session::poll(Eigen::Vector4d& pose, Eigen::Vector3d& velocity) {
     }
     step = std::max(step * time_scale_, kUntapedGrowth * (wall_ - plan_wall0_));
     wall_ += step;
-    setSim(ros::Time::now().toSec() + step);
+    const double now = ros::Time::now().toSec() + step;
+    setSim(now);
+    followReference(state_fn_().timeline.sent, now, pose, velocity);
 }
 
 void Session::sleep(double seconds) {

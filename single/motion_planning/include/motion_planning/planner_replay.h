@@ -63,6 +63,7 @@ void writeState(std::ostream& out, const State& state);
 State readState(std::istream& in);
 void writeTape(std::ostream& out, const Tape& tape);
 Tape readTape(std::istream& in);
+int followReference(const kino_rrt_star::TimedReference& reference, double now, Eigen::Vector4d& pose, Eigen::Vector3d& velocity);
 std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> copyBranch(const std::vector<std::unique_ptr<kino_rrt_star::Trajectory>>& branch);
 
 class Session {
