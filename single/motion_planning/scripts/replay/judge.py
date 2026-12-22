@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Judge one behaviour replay: does the planner show a case's bug?
 
-Usage: judge.py CASE LOG SENDS    (CASE: lgl | drop | bnf | bwf | skip)
+Usage: judge.py CASE LOG SENDS FIRST_ROOT    (CASE: lgl | drop | bnf | bwf | skip)
 LOG is the replay's console output (ROSCONSOLE_FORMAT '${time} ${message}'), SENDS the driver's
-reference file. Prints the events it read and 'BUG <case> <count>' or 'CLEAN <case>'; exit 1 on a bug.
+reference file, FIRST_ROOT the sim time of the root in flight at the capture. Prints the events it read and 'BUG <case> <count>' or 'CLEAN <case>'; exit 1 on a bug.
 """
 import math
 import re
@@ -150,9 +150,9 @@ def chained_replans(events, refs, log_path):
     return count
 
 
-def skipped_switches(events, refs, log_path):
+def skipped_switches(events, refs, log_path, first_root):
     count = 0
-    old_roots = [refs[0]["switch"]] + root_times(log_path, refs)
+    old_roots = [first_root] + root_times(log_path, refs)
     for prev, ref, old_root in zip(refs, refs[1:], old_roots):
         if ref["kind"] != "send":
             continue
@@ -174,7 +174,7 @@ def skipped_switches(events, refs, log_path):
     return count
 
 
-def judge(case, log_path, sends_path):
+def judge(case, log_path, sends_path, first_root):
     events, planner_lines = read_events(log_path)
     refs = read_references(sends_path)
     if planner_lines == 0 or not refs:
@@ -184,7 +184,7 @@ def judge(case, log_path, sends_path):
         "drop": lambda: drops_within_lead(events) + lost_decisions(events),
         "bwf": lambda: backtracks_while_moving(events, refs),
         "bnf": lambda: chained_replans(events, refs, log_path),
-        "skip": lambda: skipped_switches(events, refs, log_path),
+        "skip": lambda: skipped_switches(events, refs, log_path, first_root),
     }
     try:
         count = rules[case]()
@@ -196,10 +196,10 @@ def judge(case, log_path, sends_path):
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         print(__doc__)
         sys.exit(2)
-    count, detail = judge(*sys.argv[1:])
+    count, detail = judge(*sys.argv[1:4], float(sys.argv[4]))
     print(detail)
     if count is None:
         sys.exit(2)

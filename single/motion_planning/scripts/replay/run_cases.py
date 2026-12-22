@@ -92,26 +92,25 @@ def first_sim(capture):
     return float(meta[3])
 
 
+def timeline(capture):
+    names = ("t0", "dt", "root_index", "holding_end", "sent_length", "sent_index", "sent_at")
+    with open(os.path.join(slots(capture)[0], "state.txt")) as state:
+        fields = next(line.split()[1:] for line in state if line.startswith("timeline "))
+    return dict(zip(names, map(float, fields)))
+
+
 def time_to_root(capture):
-    for line in open(os.path.join(slots(capture)[0], "state.txt")):
-        parts = line.split()
-        if parts and parts[0] == "timeline":
-            t0, dt, root = float(parts[1]), float(parts[2]), int(parts[3])
-            return t0 + root * dt - first_sim(capture) if root >= 0 else None
-    return None
+    sent = timeline(capture)
+    return sent["t0"] + sent["root_index"] * sent["dt"] - first_sim(capture) if sent["root_index"] >= 0 else None
 
 
-def time_since_send(capture):
-    for line in open(os.path.join(slots(capture)[0], "state.txt")):
-        parts = line.split()
-        if parts and parts[0] == "timeline":
-            return max(0.0, first_sim(capture) - float(parts[7]))
-    return 0.0
+def first_root(capture):
+    return first_sim(capture) + (time_to_root(capture) or 0.0)
 
 
 def sweep(row):
     longest = max(plan_durations(row["capture"]) + [1e-3])
-    since_send = time_since_send(row["capture"])
+    since_send = max(0.0, first_sim(row["capture"]) - timeline(row["capture"])["sent_at"])
     points = [(s, max(0.0, s - 1.0) * since_send) for s in SCALES]
     for name in row["thresholds"]:
         if name in TIME_THRESHOLDS_S:
@@ -182,7 +181,7 @@ def run_row(index, row, mode, cases_dir, keep, points):
         rc, ended, log, sends = replay(binary, ns, row["capture"], scale, delay, workdir)
         if rc != 0 or not ended:
             return scale, delay, None, f"replay exit {rc}, ended {ended}, log {log}"
-        count, detail = judge.judge(row["case"], log, sends)
+        count, detail = judge.judge(row["case"], log, sends, first_root(row["capture"]))
         return scale, delay, count, detail
 
     results = list(points.map(point, enumerate(sweep(row))))
@@ -245,7 +244,7 @@ def replay_mode(args, rows):
         upload_params(ns, capture, HEAD_CONFIG if bindir == HEAD_BIN else os.path.join(bindir, "config"), planner)
         workdir = tempfile.mkdtemp(prefix="replay_one_")
         rc, ended, log, sends = replay(os.path.join(bindir, planner + "_replay"), ns, capture, float(scale), float(delay), workdir)
-        count, detail = judge.judge(case, log, sends) if ended else (None, "no end")
+        count, detail = judge.judge(case, log, sends, first_root(capture)) if ended else (None, "no end")
         print(f"exit {rc} ended {ended} log {log}\n{detail}\nbug count {count}")
         sys.exit(0)
 
