@@ -4,8 +4,8 @@
 Usage: judge.py CASE LOG SENDS    (CASE: lgl | drop | bnf | bwf | skip)
 LOG is the replay's console output (ROSCONSOLE_FORMAT '${time} ${message}'), SENDS the driver's
 reference file. Prints the events it read and 'BUG <case> <count>' or 'CLEAN <case>'; exit 1 on a bug.
-Rules: lgl C15, drop C18 within the replan lead, bwf C17 on any backtrack while the UAV moves,
-bnf behaviour.py's turnaround on the flown path, skip C4(a) on the unflown old points of the first 0.2 s after a send.
+Rules: lgl C15, drop C18 within the replan lead, bwf C17 on any backtrack from a moving root or UAV,
+bnf two local trees in a row rooted over CHAIN_LEAD_S ahead of the UAV, skip C4(a) on the unflown old points of the first 0.2 s after a send.
 """
 import math
 import re
@@ -15,21 +15,23 @@ import numpy as np
 
 REPLAN_LEAD_S = 1.84
 STOPPED_MPS = 0.1
-TURN_DEG = 135.0
-ARC_STEP_M = 0.5
-CHORD_STEPS = 2
+CHAIN_LEAD_S = 4.5
 FLOWN_DT_S = 0.05
 SWITCH_WINDOW_S = 0.2
 SWITCH_TOL_M = 0.1
 
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+SENT_ROOT = re.compile(r"Sent root at planned time (\d+\.\d+)")
 LINE = re.compile(r"^\d+\.\d+, (\d+\.\d+) \[(?:KAEP|KRH_NBVP)\]: (.*)$")
+BACKTRACKS = ("backtrack", "moving_root_backtrack", "global_backtrack")
 EVENTS = [
     ("global", re.compile(r"^Start Expanding Global")),
     ("local", re.compile(r"^Start Expanding Local")),
     ("dropped", re.compile(r"^Plan finished")),
+    ("root_moved", re.compile(r"^(?:.*; )?Global tree root moved")),
     ("sent", re.compile(r"^Sent root")),
     ("global_backtrack", re.compile(r"^Global Backtracking \(")),
+    ("moving_root_backtrack", re.compile(r"^Backtracking \(.*root speed (?!0\.00 )")),
     ("backtrack", re.compile(r"^Backtracking \(")),
     ("rotation", re.compile(r"^Backtrack Rotation")),
 ]
@@ -85,18 +87,6 @@ def active_ref(refs, t):
     return current
 
 
-def flown(refs, t_begin, t_end):
-    out = []
-    t = t_begin
-    while t <= t_end:
-        ref = active_ref(refs, t)
-        pos, _ = ref_state(ref, t) if ref else (None, 0.0)
-        if pos is not None:
-            out.append(pos)
-        t += FLOWN_DT_S
-    return np.array(out)
-
-
 def lost_decisions(events):
     lost = 0
     in_global = pending = False
@@ -129,28 +119,34 @@ def drops_within_lead(events):
 
 def backtracks_while_moving(events, refs):
     count = 0
+    root_moves = global_from_moving_root = False
     for t, e in events:
-        if e in ("backtrack", "global_backtrack"):
+        if e in BACKTRACKS:
             ref = active_ref(refs, t)
             _, speed = ref_state(ref, t) if ref else (None, 0.0)
-            count += speed > STOPPED_MPS
+            count += speed > STOPPED_MPS or e == "moving_root_backtrack" or (e == "global_backtrack" and global_from_moving_root)
+        global_from_moving_root = e == "global" and root_moves
+        root_moves = e in ("dropped", "root_moved")
     return count
 
 
-def turnarounds(refs, events, end):
-    begin = events[0][0] if events else refs[0]["switch"]
-    p = flown(refs, begin, end)
-    if len(p) < 2:
-        return 0
-    arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(p[:, :2], axis=0), axis=1))])
-    grid = np.arange(0.0, arc[-1], ARC_STEP_M)
-    if len(grid) < 2 * CHORD_STEPS + 2:
-        return 0
-    q = np.stack([np.interp(grid, arc, p[:, j]) for j in range(2)], axis=1)
-    chord = q[CHORD_STEPS:] - q[:-CHORD_STEPS]
-    a, b = chord[:-CHORD_STEPS], chord[CHORD_STEPS:]
-    cos_turn = np.sum(a * b, 1) / np.maximum(np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1), 1e-9)
-    return int(np.sum(np.diff((cos_turn < math.cos(math.radians(TURN_DEG))).astype(int)) == 1))
+def root_times(log_path, refs):
+    with open(log_path, errors="replace") as log:
+        logged = [float(m.group(1)) for m in map(SENT_ROOT.search, log) if m]
+    if len(logged) == len(refs) - 1:
+        return logged
+    return [ref["t0"] + (len(ref["points"]) - 1) * ref["dt"] for ref in refs[:-1]]
+
+
+def chained_replans(events, refs, log_path):
+    count = 0
+    previous_far = False
+    for root, ref in zip(root_times(log_path, refs), refs[1:]):
+        trees = [e for t, e in events if e in ("local", "global") and t <= ref["switch"]]
+        far = trees[-1:] != ["global"] and root - ref["switch"] > CHAIN_LEAD_S
+        count += far and previous_far
+        previous_far = far
+    return count
 
 
 def skipped_switches(refs, events):
@@ -159,7 +155,7 @@ def skipped_switches(refs, events):
         if ref["kind"] != "send":
             continue
         ts = ref["switch"]
-        if any(prev["switch"] <= t <= ts and e in ("backtrack", "global_backtrack", "rotation") for t, e in events):
+        if any(prev["switch"] <= t <= ts and e in BACKTRACKS + ("rotation",) for t, e in events):
             continue
         prev_end = prev["t0"] + (len(prev["points"]) - 1) * prev["dt"]
         worst = 0.0
@@ -180,12 +176,11 @@ def judge(case, log_path, sends_path):
     refs = read_references(sends_path)
     if planner_lines == 0 or not refs:
         return None, f"unreadable replay: {planner_lines} planner lines, {len(refs)} references in {log_path}"
-    end = max([t for t, _ in events] + [r["switch"] for r in refs] + [0.0])
     rules = {
         "lgl": lambda: lost_decisions(events),
         "drop": lambda: drops_within_lead(events) + lost_decisions(events),
         "bwf": lambda: backtracks_while_moving(events, refs),
-        "bnf": lambda: turnarounds(refs, events, end),
+        "bnf": lambda: chained_replans(events, refs, log_path),
         "skip": lambda: skipped_switches(refs, events),
     }
     count = rules[case]()

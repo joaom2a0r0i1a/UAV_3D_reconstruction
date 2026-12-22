@@ -55,8 +55,8 @@ std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> copyBranch(const std::ve
         std::unique_ptr<kino_rrt_star::Trajectory> clone = edge->clone();
         clone->parent = parent;
         clone->children.clear();
-        parent = clone.get();
         copy.push_back(std::move(clone));
+        parent = copy.back().get();
     }
     return copy;
 }

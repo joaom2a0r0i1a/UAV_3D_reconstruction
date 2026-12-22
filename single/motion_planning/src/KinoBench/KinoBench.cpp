@@ -4,6 +4,8 @@
 #include <mrs_lib/attitude_converter.h>
 
 #include <cmath>
+#include <fstream>
+#include <sstream>
 
 namespace {
 
@@ -42,8 +44,14 @@ KinoBench::KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
     param_loader.loadParam("bench/seed", seed_);
     param_loader.loadParam("bench/plan_delay_min", plan_delay_min_);
     param_loader.loadParam("bench/plan_delay_max", plan_delay_max_);
+    param_loader.loadParam("bench/replay_file", replay_file_);
     if (!param_loader.loadedSuccessfully()) {
         ROS_ERROR("[KinoBench]: could not load all parameters");
+        ros::shutdown();
+        return;
+    }
+    if (!replay_file_.empty() && !loadReplay()) {
+        ROS_ERROR("[KinoBench]: no references in %s", replay_file_.c_str());
         ros::shutdown();
         return;
     }
@@ -74,6 +82,58 @@ KinoBench::KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
     timer_main_ = nh_private_.createTimer(ros::Duration(1.0 / timer_main_rate_), &KinoBench::timerMain, this);
     is_initialized_ = true;
     ROS_INFO("[KinoBench]: %zu edges in the script, seed %d", script_.size(), seed_);
+}
+
+bool KinoBench::loadReplay() {
+    std::ifstream in(replay_file_);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream fields(line);
+        ReplaySend replay;
+        kino_rrt_star::TimedReference& reference = replay.send.reference;
+        size_t size = 0;
+        fields >> replay.offset >> reference.t0 >> replay.send.root_index >> reference.dt >> size;
+        Eigen::Vector4d p;
+        while (reference.points.size() < size && fields >> p[0] >> p[1] >> p[2] >> p[3]) {
+            reference.points.push_back(p);
+        }
+        if (reference.points.empty() || reference.points.size() != size) {
+            return false;
+        }
+        replay_.push_back(replay);
+    }
+    if (replay_.empty()) {
+        return false;
+    }
+    const Eigen::Vector4d& start = replay_.front().send.reference.points.front();
+    start_x_ = start[0];
+    start_y_ = start[1];
+    altitude_ = start[2];
+    start_heading_param_ = start[3];
+    return true;
+}
+
+void KinoBench::replayStep() {
+    if (next_replay_ >= replay_.size()) {
+        changeState(State::Draining);
+        return;
+    }
+    const double now = ros::Time::now().toSec();
+    if (next_replay_ == 0) {
+        replay_start_ = now;
+    }
+    if (now - replay_start_ < replay_[next_replay_].offset) {
+        return;
+    }
+    kino_reference::Send send = replay_[next_replay_].send;
+    send.reference.t0 += replay_start_;
+    const mrs_msgs::TrajectoryReference trajectory = kino_reference::makeTrajectory(send.reference, now, ns_ + "/" + frame_id_, ++iteration_);
+    if (!kino_reference::send(sc_trajectory_reference_, trajectory, pub_sent_trajectory_, "KinoBench")) {
+        changeState(State::Stopped);
+        return;
+    }
+    kino_reference::logSend(send, send.root_index, send.reference.points.size() - 1 - send.root_index, "KinoBench");
+    ++next_replay_;
 }
 
 void KinoBench::buildScript() {
@@ -288,7 +348,7 @@ void KinoBench::timerMain(const ros::TimerEvent& event) {
             }
             break;
         case State::Planning:
-            planStep();
+            replay_.empty() ? planStep() : replayStep();
             break;
         case State::Moving: {
             const mrs_msgs::TrackerStatus& status = control_manager_diag_.tracker_status;

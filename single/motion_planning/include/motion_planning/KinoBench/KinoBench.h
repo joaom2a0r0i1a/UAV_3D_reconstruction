@@ -40,6 +40,13 @@ class KinoBench {
         bool brake;
     };
 
+    struct ReplaySend {
+        double offset = 0.0;
+        kino_reference::Send send;
+    };
+
+    bool loadReplay();
+    void replayStep();
     void buildScript();
     std::unique_ptr<kino_rrt_star::Trajectory> steerEdge(kino_rrt_star::Trajectory* root, const EdgeCommand& command);
     bool insideBox(const kino_rrt_star::Trajectory& edge) const;
@@ -74,6 +81,11 @@ class KinoBench {
     double plan_delay_min_;
     double plan_delay_max_;
     double timer_main_rate_;
+    std::string replay_file_;
+
+    std::vector<ReplaySend> replay_;
+    size_t next_replay_ = 0;
+    double replay_start_ = 0.0;
 
     State state_ = State::Idle;
     bool is_initialized_ = false;

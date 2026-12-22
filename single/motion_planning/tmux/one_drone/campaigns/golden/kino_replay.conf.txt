@@ -1,0 +1,24 @@
+### DRY-RUN — editing temp copies in <TMPD>, no launches, no real writes ###
+==========================================================
+[TIME] CAMPAIGN kino_replay.conf: world=school planner=kinobench N=1 T=300s voxel=0.2m early_stop=true
+[TIME] conditions: 2  keep=multi_series_kino_replay
+==========================================================
+[TIME] world -> school (grass_plane_school.world, spawn -22 0 0.5 0, uav_radius=1.5, AEP N=50/300, RH_NBVP N=50/300)
+[TIME] planner -> kinobench
+[TIME] RH_NBVP optimize_yaw=true N_max=250 N_term=500 step=2.0 fixed_step=false objective=expdecay horizon=1
+[TIME] PREFLIGHT OK, school / kinobench
+[TIME] ===== KINO_REPLAY_TODAY START (target N=1 x 300s, early_stop=true, spec=KINO_REPLAY_TODAY:false:true:gpu:false:false) =====
+       DRY: AEP_EARLY_STOP=true AEP_EARLY_STOP_GRACE=10 \
+            supervise "KINO_REPLAY_TODAY" "1" "300" "KINO_REPLAY_TODAY:false:true:gpu:false:false"
+[TIME] RH_NBVP optimize_yaw=true N_max=250 N_term=500 step=2.0 fixed_step=false objective=expdecay horizon=1
+[TIME] PREFLIGHT OK, school / kinobench
+[TIME] ===== KINO_REPLAY_SKIP START (target N=1 x 300s, early_stop=true, spec=KINO_REPLAY_SKIP:false:true:gpu:false:false) =====
+       DRY: AEP_EARLY_STOP=true AEP_EARLY_STOP_GRACE=10 \
+            supervise "KINO_REPLAY_SKIP" "1" "300" "KINO_REPLAY_SKIP:false:true:gpu:false:false"
+[TIME] === EVAL stage-1 per label (school GT=school eval_mode=gt evaluate=true evaluate_volume=false) ===
+       DRY: eval stage-1 KINO_REPLAY_TODAY (target_directory=data/KINO_REPLAY_TODAY gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-1 KINO_REPLAY_SKIP (target_directory=data/KINO_REPLAY_SKIP gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-2 multi_series series_labels=KINO_REPLAY_TODAY,KINO_REPLAY_SKIP eval_mode=gt evaluate=true evaluate_volume=false -> mv multi_series_evaluation -> multi_series_kino_replay
+
+### DRY-RUN diffs (temp copies vs repo) ###
+[TIME] === CAMPAIGN DONE — summary at <TMPD>/DECISION_SUMMARY_KINO_REPLAY.txt ===

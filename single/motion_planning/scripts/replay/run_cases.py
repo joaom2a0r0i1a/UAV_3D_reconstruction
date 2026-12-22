@@ -38,7 +38,7 @@ MIN_SIM_S = 300.0
 MIN_CAPTURES = 3
 REPLAY_TIMEOUT_S = 120
 MASTER_START_S = 15
-WORKERS = 16
+WORKERS = os.cpu_count()
 UPLOAD_LOCK = threading.Lock()
 
 
@@ -77,8 +77,12 @@ def slots(capture):
 def plan_durations(capture):
     durations = []
     for slot in slots(capture):
-        polls = [line.split() for line in open(os.path.join(slot, "tape.txt")) if line.startswith("poll ")]
-        durations.append(float(polls[-1][1]) if polls else 0.0)
+        last_poll = None
+        with open(os.path.join(slot, "tape.txt")) as tape:
+            for line in tape:
+                if line.startswith("poll "):
+                    last_poll = line
+        durations.append(float(last_poll.split()[1]) if last_poll else 0.0)
     return durations
 
 
@@ -157,19 +161,21 @@ def replay(binary, ns, capture, scale, delay, workdir):
     return rc, ended, log, sends
 
 
-def run_row(index, row, mode, cases_dir, keep):
-    ns = f"/replay{index}/planner_node"
+def run_row(index, row, mode, cases_dir, keep, points):
     binary = os.path.join(bin_dir(cases_dir, mode, row), row["planner"] + "_replay")
-    upload_params(ns, row["capture"], config_dir(cases_dir, mode, row), row["planner"])
-    results = []
-    for scale, delay in sweep(row):
+
+    def point(numbered):
+        number, (scale, delay) = numbered
+        ns = f"/replay{index}_{number}/planner_node"
+        upload_params(ns, row["capture"], config_dir(cases_dir, mode, row), row["planner"])
         workdir = tempfile.mkdtemp(prefix=f"replay{index}_", dir=keep)
         rc, ended, log, sends = replay(binary, ns, row["capture"], scale, delay, workdir)
         if rc != 0 or not ended:
-            results.append((scale, delay, None, f"replay exit {rc}, ended {ended}, log {log}"))
-            continue
+            return scale, delay, None, f"replay exit {rc}, ended {ended}, log {log}"
         count, detail = judge.judge(row["case"], log, sends)
-        results.append((scale, delay, count, detail))
+        return scale, delay, count, detail
+
+    results = list(points.map(point, enumerate(sweep(row))))
     return row, results
 
 
@@ -240,8 +246,8 @@ def replay_mode(args, rows):
     outputs = []
     start = time.time()
     for repeat in range(args.repeat):
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            done = pool.map(lambda ir: run_row(ir[0] + 1000 * repeat, ir[1], args.mode, args.cases, keep), enumerate(selected))
+        with ThreadPoolExecutor(max_workers=WORKERS) as points, ThreadPoolExecutor(max_workers=len(selected)) as pool:
+            done = pool.map(lambda ir: run_row(ir[0] + 1000 * repeat, ir[1], args.mode, args.cases, keep, points), enumerate(selected))
             lines, verdict = report(done, args.cases)
         outputs.append(lines)
     elapsed = time.time() - start
