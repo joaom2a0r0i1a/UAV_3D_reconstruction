@@ -18,7 +18,6 @@ find_package(catkin REQUIRED COMPONENTS
   gain_evaluation
   cache_nodes
   )
-find_package(Eigen3 REQUIRED)
 
 set(PACKAGE ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
 set(PATCHED_PACKAGE ${PATCHED}/single/motion_planning)
@@ -29,7 +28,6 @@ include_directories(
   ${PATCHED_PACKAGE}/include
   ${PATCHED_TREE}/include
   ${PACKAGE}/include
-  ${EIGEN3_INCLUDE_DIR}
   ${catkin_INCLUDE_DIRS}
   )
 

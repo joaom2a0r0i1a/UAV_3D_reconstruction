@@ -28,7 +28,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import judge  # noqa: E402
 
 WS = "/home/ros1/ros1_motion_ws"
-HEAD_BIN = os.path.join(WS, "replay_cases/build")
+HEAD_BIN = os.environ.get("REPLAY_BUILD", os.path.join(WS, "replay_cases/build"))
+BUILD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cpp/build.sh")
 HEAD_CONFIG = os.path.join(WS, "src/UAV_3D_reconstruction/single/motion_planning/config")
 GAIN_CONFIG = os.path.join(WS, "src/UAV_3D_reconstruction/core/gain_evaluation/config/GainConfig.yaml")
 DEFAULT_CASES = os.path.join(WS, "replay_cases")
@@ -226,6 +227,9 @@ def run():
                 print(f"{'OK  ' if ok else 'FAIL'} {case} {planner}: {len(caps)} captures, sim {', '.join(f'{s:.0f}' for s in sims)} s, builds {', '.join(sorted({r['build'] for r in caps}))}")
         print("run_cases list: " + ("FAIL" if bad else "PASS"))
         sys.exit(1 if bad else 0)
+
+    if args.mode == "head" and subprocess.run(["bash", BUILD_SCRIPT], env=dict(os.environ, REPLAY_BUILD=HEAD_BIN)).returncode != 0:
+        sys.exit(2)
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))
     master = start_master()
