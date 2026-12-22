@@ -232,7 +232,6 @@ void Session::load(ros::NodeHandle& nh_private, const StateFn& state_fn) {
     fs::create_directories(fs::path(capture_dir_) / "ring");
     ss_freeze_ = nh_private.advertiseService("replay_freeze", &Session::callbackFreeze, this);
     mode_ = Mode::kCapture;
-    ROS_INFO("[planner_replay]: capturing into %s after %.0f s, ring %d, freeze every %.0f s", capture_dir_.c_str(), capture_after_, ring_, freeze_every_);
 }
 
 bool Session::replaying() const {
@@ -250,6 +249,12 @@ void Session::setSim(double t) {
 void Session::poll(ros::CallbackQueue& queue, Eigen::Vector4d& pose, Eigen::Vector3d& velocity) {
     if (mode_ != Mode::kReplay) {
         queue.callAvailable(ros::WallDuration(0.0));
+    }
+    poll(pose, velocity);
+}
+
+void Session::poll(Eigen::Vector4d& pose, Eigen::Vector3d& velocity) {
+    if (mode_ != Mode::kReplay) {
         if (recording_) {
             tape_.polls.push_back({ros::WallTime::now().toSec() - plan_wall0_, ros::Time::now().toSec() - plan_sim0_, pose, velocity});
         }
@@ -331,6 +336,9 @@ void Session::beginReplan(voxblox::EsdfServer& server) {
     if (!first_replan_sim_) {
         first_replan_sim_ = sim_now;
         next_freeze_sim_ = sim_now + capture_after_ + freeze_every_;
+        std::ofstream first((fs::path(capture_dir_) / "first_sim.txt").string());
+        first << std::setprecision(17) << sim_now << "\n";
+        ROS_INFO("[planner_replay]: capturing into %s after %.0f s, ring %d, freeze every %.0f s", capture_dir_.c_str(), capture_after_, ring_, freeze_every_);
     }
     if (sim_now - *first_replan_sim_ < capture_after_) {
         return;

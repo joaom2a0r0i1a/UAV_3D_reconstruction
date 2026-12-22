@@ -125,6 +125,8 @@ add_executable(AEP src/AEP/AEP_node.cpp)
 add_executable(KAEP src/KAEP/KAEP_node.cpp)
 add_executable(KinoBench src/KinoBench/KinoBench_node.cpp)
 add_executable(eval_voxblox_node src/eval_voxblox/eval_voxblox_node.cpp)
+add_executable(KAEP_replay src/replay/kaep_replay.cpp)
+add_executable(KRH_NBVP_replay src/replay/krh_nbvp_replay.cpp)
 
  # Link executable against required libraries
 target_link_libraries(RH_NBVP ${catkin_LIBRARIES} RH_NBVP_lib)
@@ -133,6 +135,8 @@ target_link_libraries(AEP ${catkin_LIBRARIES} AEP_lib)
 target_link_libraries(KAEP ${catkin_LIBRARIES} KAEP_lib)
 target_link_libraries(KinoBench ${catkin_LIBRARIES} KinoBench_lib)
 target_link_libraries(eval_voxblox_node ${catkin_LIBRARIES})
+target_link_libraries(KAEP_replay ${catkin_LIBRARIES} KAEP_lib)
+target_link_libraries(KRH_NBVP_replay ${catkin_LIBRARIES} KRH_NBVP_lib)
 
  ## --------------------------------------------------------------
  ## |                           Install                          |

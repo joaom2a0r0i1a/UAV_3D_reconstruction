@@ -73,6 +73,7 @@ class Session {
     bool replaying() const;
     double wallNow() const;
     void poll(ros::CallbackQueue& queue, Eigen::Vector4d& pose, Eigen::Vector3d& velocity);
+    void poll(Eigen::Vector4d& pose, Eigen::Vector3d& velocity);
     void sleep(double seconds);
     std::vector<Eigen::Vector3d> frontiers(const std::function<std::vector<Eigen::Vector3d>()>& call);
     bool send(const mrs_msgs::TrajectoryReference& trajectory, const std::function<bool()>& call);
