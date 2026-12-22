@@ -365,6 +365,7 @@ ensure_container() {
   docker exec "$CONTAINER" pkill -9 -f roscore 2>/dev/null
   docker exec "$CONTAINER" pkill -9 -f "roslaunch mrs" 2>/dev/null
   docker exec "$CONTAINER" pkill -9 -f "roslaunch motion_planning" 2>/dev/null
+  docker exec "$CONTAINER" pkill -9 -f "__name:=" 2>/dev/null
   docker exec "$CONTAINER" rm -f "$ONE_CTR/current_config.env" 2>/dev/null
   sleep 4
 }
