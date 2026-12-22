@@ -124,69 +124,7 @@ KRH_NBVP::KRH_NBVP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     /* Timer */
     timer_main = nh_private_.createTimer(ros::Duration(1.0 / timer_main_rate), &KRH_NBVP::timerMain, this);
 
-    replay_.load(nh_private_, [this] { return replayState(); });
-
     is_initialized = true;
-}
-
-planner_replay::State KRH_NBVP::replayState() const {
-    planner_replay::State state;
-    state.planner = "KRH_NBVP";
-    state.planner_state = state_;
-    state.iteration = iteration_;
-    state.reset_velocity = reset_velocity;
-    state.goto_active = goto_active_;
-    state.retreating = retreating_;
-    state.restart_from_rest = restart_from_rest_;
-    state.has_waypoint = static_cast<bool>(current_waypoint_);
-    if (current_waypoint_) {
-        state.waypoint = {current_waypoint_->position.x, current_waypoint_->position.y, current_waypoint_->position.z, current_waypoint_->heading};
-    }
-    state.next_start = next_start;
-    state.next_start_velocity = next_start_velocity_;
-    state.next_start_heading_rate = next_start_heading_rate_;
-    state.pose = pose;
-    state.velocity = velocity;
-    state.executed_path = executed_path_;
-    state.best_branch = planner_replay::copyBranch(best_branch);
-    state.timeline = timeline_.state();
-    state.camera_translation = T_C_B.getPosition().cast<double>();
-    const auto q = T_C_B.getRotation().toImplementation();
-    state.camera_rotation_xyzw = Eigen::Vector4d(q.x(), q.y(), q.z(), q.w());
-    state.tracker = control_manager_diag.tracker_status;
-    return state;
-}
-
-void KRH_NBVP::startReplay(const std::string& capture_dir, double time_scale) {
-    planner_replay::State state = replay_.startReplay(capture_dir, time_scale);
-    state_ = static_cast<State_t>(state.planner_state);
-    iteration_ = state.iteration;
-    reset_velocity = state.reset_velocity;
-    goto_active_ = state.goto_active;
-    retreating_ = state.retreating;
-    restart_from_rest_ = state.restart_from_rest;
-    if (state.has_waypoint) {
-        current_waypoint_ = std::make_unique<mrs_msgs::Reference>();
-        current_waypoint_->position.x = state.waypoint[0];
-        current_waypoint_->position.y = state.waypoint[1];
-        current_waypoint_->position.z = state.waypoint[2];
-        current_waypoint_->heading = state.waypoint[3];
-    }
-    next_start = state.next_start;
-    next_start_velocity_ = state.next_start_velocity;
-    next_start_heading_rate_ = state.next_start_heading_rate;
-    pose = state.pose;
-    velocity = state.velocity;
-    executed_path_ = state.executed_path;
-    best_branch = std::move(state.best_branch);
-    next_best_trajectory = nullptr;
-    timeline_.restore(state.timeline);
-    const Eigen::Vector4d& q = state.camera_rotation_xyzw;
-    T_C_B = voxblox::Transformation(voxblox::Quaternion(q[3], q[0], q[1], q[2]), state.camera_translation.cast<voxblox::FloatingPoint>());
-    T_B_C = T_C_B.inverse();
-    segment_evaluator.setCameraExtrinsics(T_C_B);
-    set_variables = true;
-    control_manager_diag.tracker_status = state.tracker;
 }
 
 double KRH_NBVP::getMapDistance(const Eigen::Vector3d& position) const {
@@ -276,13 +214,13 @@ void KRH_NBVP::planStep() {
     int j = 1;
     collision_id_counter_ = 0;
     int expanded_num_nodes = 0;
-    double plan_start_ = replay_.wallNow();
+    ros::WallTime plan_start_ = ros::WallTime::now();
     const bool moving_root = !reset_velocity && root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
     while (j < N_max || best_score_ <= 0.0) {
-        replay_.poll(uav_state_queue_, pose, velocity);
+        uav_state_queue_.callAvailable(ros::WallDuration(0.0));
         const bool no_edge = j == 1 && timeline_.timeToRoot(ros::Time::now().toSec()) <= 0.0;
         if (moving_root && (no_edge || timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm()))) {
-            ROS_WARN("[KRH_NBVP]: %s after %.1fs (tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", replay_.wallNow() - plan_start_, j, root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, root_ptr->TrajectoryPoints.back()->point.head<3>()));
+            ROS_WARN("[KRH_NBVP]: %s after %.1fs (tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", (ros::WallTime::now() - plan_start_).toSec(), j, root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, root_ptr->TrajectoryPoints.back()->point.head<3>()));
             reset_velocity = true;
             restart_from_rest_ = true;
             best_branch.clear();
@@ -291,7 +229,7 @@ void KRH_NBVP::planStep() {
         }
 
         // Backtrack When Stuck
-        const double plan_elapsed = replay_.wallNow() - plan_start_;
+        const double plan_elapsed = (ros::WallTime::now() - plan_start_).toSec();
         const bool boxed_in  = plan_elapsed > recovery_boxed_deadline_ && j < recovery_min_tree_;
         const bool timed_out = plan_elapsed > recovery_timeout_;
         if (recovery_enabled_ && !moving_root && (boxed_in || timed_out)) {
@@ -312,7 +250,7 @@ void KRH_NBVP::planStep() {
             ROS_INFO("[KRH_NBVP]: Backtrack Rotation");
             publishStatus("rotate");
             rotate();
-            plan_start_ = replay_.wallNow();
+            plan_start_ = ros::WallTime::now();
             collision_id_counter_ = 0;
         }
         for (size_t i = 1; i < best_branch.size(); ++i) {
@@ -492,7 +430,7 @@ void KRH_NBVP::initialize(mrs_msgs::ReferenceStamped initial_reference) {
 }
 
 void KRH_NBVP::rotate() {
-    const double rotate_t0 = replay_.wallNow();
+    const ros::WallTime rotate_t0 = ros::WallTime::now();
     mrs_msgs::ReferenceStamped initial_reference;
     initial_reference.header.frame_id = ns + "/" + frame_id;
     initial_reference.header.stamp = ros::Time::now();
@@ -505,11 +443,11 @@ void KRH_NBVP::rotate() {
         initial_reference.reference.heading = pose[3] + M_PI * i;
         pub_initial_reference.publish(initial_reference);
         // Max yaw rate is 0.5 rad/s so we wait 0.4*M_PI seconds between points
-        replay_.sleep(0.4 * M_PI);
+        ros::Duration(0.4 * M_PI).sleep();
     }
     timeline_.reset();
     reset_velocity = true;
-    rotate_ms_ += (replay_.wallNow() - rotate_t0) * 1000.0;
+    rotate_ms_ += (ros::WallTime::now() - rotate_t0).toSec() * 1000.0;
 }
 
 bool KRH_NBVP::callbackStart(std_srvs::Trigger::Request& req, std_srvs::Trigger::Response& res) {
@@ -598,8 +536,8 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
     /* prerequsities //{ */
 
     uav_state_queue_.callAvailable(ros::WallDuration(0.0));
-    const bool got_control_manager_diag = replay_.replaying() || (sub_control_manager_diag.hasMsg() && (ros::Time::now() - sub_control_manager_diag.lastMsgTime()).toSec() < 2.0);
-    const bool got_uav_state = replay_.replaying() || (sub_uav_state.hasMsg() && (ros::Time::now() - sub_uav_state.lastMsgTime()).toSec() < 2.0);
+    const bool got_control_manager_diag = sub_control_manager_diag.hasMsg() && (ros::Time::now() - sub_control_manager_diag.lastMsgTime()).toSec() < 2.0;
+    const bool got_uav_state = sub_uav_state.hasMsg() && (ros::Time::now() - sub_uav_state.lastMsgTime()).toSec() < 2.0;
 
     if (!got_control_manager_diag || !got_uav_state) {
         ROS_INFO_THROTTLE(1.0, "[KRH_NBVP]: waiting for data: ControlManagerDiag = %s, UavState = %s", got_control_manager_diag ? "TRUE" : "FALSE", got_uav_state ? "TRUE" : "FALSE");
@@ -653,14 +591,12 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
                 rotate_ms_ = 0.0;
                 KinoRRTStar.resetEdgeStats();
                 publishStatus(reset_velocity ? "plan" : "replan");
-                replay_.beginReplan(voxblox_server_);
                 planStep();
                 if (restart_from_rest_) {
                     restart_from_rest_ = false;
                     next_start = timeline_.holdEnd().point;
                     planStep();
                 }
-                replay_.endReplan();
                 const double step_ms = (ros::WallTime::now() - plan_t0).toSec() * 1000.0;
                 const long edge_states = KinoRRTStar.edgeStates();
                 ROS_INFO("[KRH_NBVP]: Replan planning time %.1f ms", step_ms - rotate_ms_);
@@ -697,7 +633,7 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
                 timeline_.reset();
                 goto_active_ = true;
 
-                replay_.sleep(1.0);
+                ros::Duration(1).sleep();
 
                 changeState(STATE_MOVING);
                 break;
@@ -771,7 +707,7 @@ void KRH_NBVP::timerMain(const ros::TimerEvent& event) {
                 pub_reference.publish(point);
             }
 
-            if (!replay_.send(trajectory, [&] { return kino_reference::send(sc_trajectory_reference, trajectory, pub_sent_trajectory, "KRH_NBVP"); })) {
+            if (!kino_reference::send(sc_trajectory_reference, trajectory, pub_sent_trajectory, "KRH_NBVP")) {
                 changeState(STATE_STOPPED);
                 return;
             }

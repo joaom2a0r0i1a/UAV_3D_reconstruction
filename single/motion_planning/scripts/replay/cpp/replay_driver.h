@@ -6,7 +6,7 @@
 #include <mrs_msgs/ControlManagerDiagnostics.h>
 #include <mrs_msgs/TrajectoryReference.h>
 #include <mrs_msgs/UavState.h>
-#include "motion_planning/planner_replay.h"
+#include "planner_replay.h"
 
 #include <Eigen/Core>
 #include <cmath>

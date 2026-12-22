@@ -3,7 +3,7 @@
 
 Usage (in the container): run_cases.py head|flagged CASE|all [--repeat N] [--time SEC] [--cases DIR]
        run_cases.py list [--cases DIR]       run_cases.py one BINDIR PLANNER CAPTURE CASE SCALE DELAY
-head: today's build; exit 0 when no point of any capture shows its case's bug, 1 otherwise.
+head: today's planners plus cpp/seams.patch, as built by cpp/build.sh; exit 0 when no point of any capture shows its case's bug, 1 otherwise.
 flagged: each capture's flagged build; exit 1 (RED) when every capture shows its bug at one or more points,
 2 when a capture shows it at none. A replay that crashes, or a slow or unstable suite, gives exit 2 or 1 as printed.
 cases.tsv columns: case, planner (KAEP | KRH_NBVP), flagged build (CASES/bin/<build>), capture folder under CASES, thresholds.
@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import judge  # noqa: E402
 
 WS = "/home/ros1/ros1_motion_ws"
-HEAD_BIN = os.path.join(WS, "devel/lib/motion_planning")
+HEAD_BIN = os.path.join(WS, "replay_cases/build")
 HEAD_CONFIG = os.path.join(WS, "src/UAV_3D_reconstruction/single/motion_planning/config")
 GAIN_CONFIG = os.path.join(WS, "src/UAV_3D_reconstruction/core/gain_evaluation/config/GainConfig.yaml")
 DEFAULT_CASES = os.path.join(WS, "replay_cases")

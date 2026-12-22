@@ -12,12 +12,6 @@ double wrapAngle(double angle) {
     return std::atan2(std::sin(angle), std::cos(angle));
 }
 
-std::mt19937& samplingGenerator() {
-    static std::random_device rd;
-    static std::mt19937 gen(rd());
-    return gen;
-}
-
 int stateCount(double duration) {
     return std::max(1, static_cast<int>(std::lround(duration / kino_rrt_star::kDt)));
 }
@@ -114,13 +108,9 @@ void kino_rrt_star::initializeKDTreeWithTrajectories(std::vector<std::unique_ptr
     kdtree_->addPoints(0, tree_data_.points.size() - 1);
 }
 
-void kino_rrt_star::seedSampling(unsigned seed) {
-    samplingGenerator().seed(seed);
-    srand(seed);
-}
-
 void kino_rrt_star::computeSamplingDimensions(double radius, Eigen::Vector3d& result) {
-    std::mt19937& gen = samplingGenerator();
+    static std::random_device rd;
+    static std::mt19937 gen(rd());
     std::uniform_real_distribution<double> dis(-radius, radius);
 
     bool solutionFound = false;
