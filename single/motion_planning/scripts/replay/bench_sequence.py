@@ -2,7 +2,7 @@
 """Turn one behaviour replay into a KinoBench replay file: its sent references, moved into the bench box.
 
 Usage: bench_sequence.py RUN_DIR CAPTURE OUT    (RUN_DIR holds the log.txt and sends.txt of CAPTURE's replay)
-The first reference is the one in flight at the capture, with its recorded root; it gets a straight run-up from rest along its first velocity. OUT has one line per send:
+OUT has one line per send:
 send_offset t0_offset root_index dt n x y z heading ..., offsets in seconds from the first send.
 """
 import os

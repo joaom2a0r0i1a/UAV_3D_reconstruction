@@ -101,9 +101,18 @@ def time_to_root(capture):
     return None
 
 
+def time_since_send(capture):
+    for line in open(os.path.join(slots(capture)[0], "state.txt")):
+        parts = line.split()
+        if parts and parts[0] == "timeline":
+            return max(0.0, first_sim(capture) - float(parts[7]))
+    return 0.0
+
+
 def sweep(row):
     longest = max(plan_durations(row["capture"]) + [1e-3])
-    points = [(s, 0.0) for s in SCALES]
+    since_send = time_since_send(row["capture"])
+    points = [(s, max(0.0, s - 1.0) * since_send) for s in SCALES]
     for name in row["thresholds"]:
         if name in TIME_THRESHOLDS_S:
             for sign in (-1, 1):
@@ -193,7 +202,7 @@ def report(done, cases_dir):
                      for scale, delay, count, detail in results]
         row_lines.append(f"{name}: {len(bugs)} of {len(results)} points show the bug, {len(broken)} broken")
         print("\n".join(row_lines), flush=True)
-        lines += row_lines
+        lines += row_lines + [detail for _, _, _, detail in results]
     return lines, verdict
 
 

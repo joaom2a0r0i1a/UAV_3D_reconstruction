@@ -41,7 +41,7 @@ write_overrides() {
   add() { [ -n "$2" ] && echo "$1 $2"; }
   {
     [ "$PLANNER_KIND" = aep ] || [ "$PLANNER_KIND" = rhnbvp ] && add path/uav_radius "$PLANNER_UAV_RADIUS"
-    [ "$PLANNER_KIND" = kinobench ] && add bench/replay_file "$(ls "$REPLAY_CASES/bench/$(basename "$EXP_DATA_DIR").txt" 2>/dev/null)"
+    [[ "$(basename "$EXP_DATA_DIR")" == KINO_REPLAY_* ]] && add bench/replay_file "$REPLAY_CASES/bench/$(basename "$EXP_DATA_DIR").txt"
     [ "$PLANNER_KIND" = aep ] && [ "$PLANNER_RRT_STAR" = true ] && add local_planning/rrt_star true
     [ "$PLANNER_KIND" = rhnbvp ] && [ "$PLANNER_RRT_STAR" = true ] && add rrt/rrt_star true
     if [ "$PLANNER_KIND" = aep ]; then

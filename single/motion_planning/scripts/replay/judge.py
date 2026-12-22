@@ -4,8 +4,6 @@
 Usage: judge.py CASE LOG SENDS    (CASE: lgl | drop | bnf | bwf | skip)
 LOG is the replay's console output (ROSCONSOLE_FORMAT '${time} ${message}'), SENDS the driver's
 reference file. Prints the events it read and 'BUG <case> <count>' or 'CLEAN <case>'; exit 1 on a bug.
-Rules: lgl C15, drop C18 within the replan lead, bwf C17 on any backtrack from a moving root or UAV,
-bnf two local trees in a row rooted over CHAIN_LEAD_S ahead of the UAV, skip C4(a) on the unflown old points of the first 0.2 s after a send.
 """
 import math
 import re
@@ -133,9 +131,12 @@ def backtracks_while_moving(events, refs):
 def root_times(log_path, refs):
     with open(log_path, errors="replace") as log:
         logged = [float(m.group(1)) for m in map(SENT_ROOT.search, log) if m]
-    if len(logged) == len(refs) - 1:
-        return logged
-    return [ref["t0"] + (len(ref["points"]) - 1) * ref["dt"] for ref in refs[:-1]]
+    path_ends = [ref["t0"] + (len(ref["points"]) - 1) * ref["dt"] for ref in refs[1:]]
+    if not logged:
+        return path_ends
+    if len(logged) != len(refs) - 1:
+        raise ValueError(f"unreadable replay: {len(logged)} logged roots for {len(refs) - 1} sends in {log_path}")
+    return logged
 
 
 def chained_replans(events, refs, log_path):
@@ -149,9 +150,10 @@ def chained_replans(events, refs, log_path):
     return count
 
 
-def skipped_switches(refs, events):
+def skipped_switches(events, refs, log_path):
     count = 0
-    for prev, ref in zip(refs, refs[1:]):
+    old_roots = [refs[0]["switch"]] + root_times(log_path, refs)
+    for prev, ref, old_root in zip(refs, refs[1:], old_roots):
         if ref["kind"] != "send":
             continue
         ts = ref["switch"]
@@ -159,7 +161,8 @@ def skipped_switches(refs, events):
             continue
         prev_end = prev["t0"] + (len(prev["points"]) - 1) * prev["dt"]
         worst = 0.0
-        for k in range(int(round(SWITCH_WINDOW_S / FLOWN_DT_S)) + 1):
+        window = max(SWITCH_WINDOW_S, old_root - ts)
+        for k in range(int(round(window / FLOWN_DT_S)) + 1):
             t = ts + k * FLOWN_DT_S
             if t > prev_end:
                 break
@@ -181,9 +184,12 @@ def judge(case, log_path, sends_path):
         "drop": lambda: drops_within_lead(events) + lost_decisions(events),
         "bwf": lambda: backtracks_while_moving(events, refs),
         "bnf": lambda: chained_replans(events, refs, log_path),
-        "skip": lambda: skipped_switches(refs, events),
+        "skip": lambda: skipped_switches(events, refs, log_path),
     }
-    count = rules[case]()
+    try:
+        count = rules[case]()
+    except ValueError as error:
+        return None, str(error)
     summary = " ".join(f"{e}@{t - events[0][0]:.3f}" for t, e in events) if events else "no events"
     sends = sum(r["kind"] == "send" for r in refs)
     return count, f"events: {summary} | sends {sends}"

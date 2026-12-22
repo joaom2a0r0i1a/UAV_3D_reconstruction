@@ -4,8 +4,7 @@
 Usage (in the container, beside a run whose planner has replay/capture true):
   capture_watch.py [--node /uav1/planner_node] [--min-gap 30]
 Dumps the planner's parameters into the capture folder it announces, then on a signature
-(lgl: a dropped global plan followed by a local tree; drop: a dropped global plan;
-bwf: any backtrack) waits for the planner's next logged event and calls <node>/replay_freeze.
+waits for the planner's next logged event and calls <node>/replay_freeze.
 """
 import argparse
 import os
