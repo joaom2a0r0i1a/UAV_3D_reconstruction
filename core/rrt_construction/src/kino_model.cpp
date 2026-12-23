@@ -20,10 +20,6 @@ constexpr double kHeadingEffort = 0.85;
 constexpr double kStretch = 1.1;
 constexpr int kMaxStretches = 30;
 
-double wrapAngle(double angle) {
-    return std::atan2(std::sin(angle), std::cos(angle));
-}
-
 double stoppableRate(double distance, double max_accel) {
     const double rate_step = max_accel * kDt;
     for (int m = 0;; ++m) {
@@ -63,8 +59,8 @@ void translateBasic(Node& state, Eigen::Vector3d& accel, const KinoLimits& limit
 }
 
 void rotateBasic(Node& state, double target_heading, const KinoLimits& limits, double) {
-    state.heading_rate = approachRate(wrapAngle(target_heading - state.point[3]), state.heading_rate, limits.max_heading_velocity, limits.max_heading_acceleration);
-    state.point[3] = wrapAngle(state.point[3] + state.heading_rate * kDt);
+    state.heading_rate = approachRate(kino_rrt_star::wrapAngle(target_heading - state.point[3]), state.heading_rate, limits.max_heading_velocity, limits.max_heading_acceleration);
+    state.point[3] = kino_rrt_star::wrapAngle(state.point[3] + state.heading_rate * kDt);
 }
 
 double minJerkTurnTime(double error, const KinoLimits& limits) {
@@ -73,7 +69,7 @@ double minJerkTurnTime(double error, const KinoLimits& limits) {
 }
 
 void rotateGentle(Node& state, double target_heading, const KinoLimits& limits, double time_left) {
-    const double error = wrapAngle(target_heading - state.point[3]);
+    const double error = kino_rrt_star::wrapAngle(target_heading - state.point[3]);
     const double rate = state.heading_rate;
     const double accel = state.heading_acceleration;
     double duration = std::max(time_left, minJerkTurnTime(error, limits));
@@ -97,7 +93,7 @@ void rotateGentle(Node& state, double target_heading, const KinoLimits& limits, 
         new_rate = std::clamp(rate + 0.5 * (accel + new_accel) * kDt, -limits.max_heading_velocity, limits.max_heading_velocity);
         turned = 0.5 * (rate + new_rate) * kDt;
     }
-    state.point[3] = wrapAngle(state.point[3] + turned);
+    state.point[3] = kino_rrt_star::wrapAngle(state.point[3] + turned);
     state.heading_rate = new_rate;
     state.heading_acceleration = new_accel;
 }

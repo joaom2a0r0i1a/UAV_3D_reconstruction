@@ -159,6 +159,8 @@ class kino_rrt_star {
     /// The positions of steer_trajectory_linear's edge, without building it; empty when one of them stops it.
     const std::vector<Eigen::Vector3d>& edgePositions(const Trajectory* fromTrajectory, double max_horizontal_velocity, double max_vertical_velocity, Eigen::Vector3d accel, double duration = kDefaultEdgeDuration, const StopFn& stops = nullptr);
 
+    static double wrapAngle(double angle);
+
     static bool headingReached(const Trajectory* trajectory, double target_heading);
 
     static double minTimeBound(const Eigen::Vector3d& displacement, double max_horizontal_velocity, double max_vertical_velocity);

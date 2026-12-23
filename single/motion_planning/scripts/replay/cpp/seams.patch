@@ -15,8 +15,8 @@ diff --git a/core/rrt_construction/src/kino_rrt_star_kd.cpp b/core/rrt_construct
 index e04c754..e7c4e26 100644
 --- a/core/rrt_construction/src/kino_rrt_star_kd.cpp
 +++ b/core/rrt_construction/src/kino_rrt_star_kd.cpp
-@@ -13,6 +13,12 @@ double wrapAngle(double angle) {
-     return std::atan2(std::sin(angle), std::cos(angle));
+@@ -13,6 +13,12 @@ bool insideRadius(const kino_rrt_star::DistanceFn& distance_at, const Eigen::Vector3d& position, double uav_radius, double* distance) {
+     return distance_at(position, distance) && *distance < uav_radius;
  }
  
 +std::mt19937& samplingGenerator() {
@@ -292,9 +292,9 @@ index 33b7b9a..a6b8358 100644
          if (moving_root && (no_edge || timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm()))) {
 -            ROS_WARN("[KAEP]: %s after %.1fs (tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", (ros::WallTime::now() - plan_start_).toSec(), j, root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, root_ptr->TrajectoryPoints.back()->point.head<3>()));
 +            ROS_WARN("[KAEP]: %s after %.1fs (tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", replay_.wallNow() - plan_start_, j, root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, root_ptr->TrajectoryPoints.back()->point.head<3>()));
+             scorePending(true);
              reset_velocity = true;
              restart_from_rest_ = true;
-             best_branch.clear();
 @@ -393,7 +457,7 @@ void KAEP::localPlanner() {
          }
  

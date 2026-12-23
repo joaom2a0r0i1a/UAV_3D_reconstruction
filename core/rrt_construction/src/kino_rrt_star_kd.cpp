@@ -9,8 +9,8 @@ namespace {
 constexpr double kSampleIndexEps = 1e-6;
 constexpr double kGravity = 9.81;
 
-double wrapAngle(double angle) {
-    return std::atan2(std::sin(angle), std::cos(angle));
+bool insideRadius(const kino_rrt_star::DistanceFn& distance_at, const Eigen::Vector3d& position, double uav_radius, double* distance) {
+    return distance_at(position, distance) && *distance < uav_radius;
 }
 
 int stateCount(double duration) {
@@ -25,6 +25,10 @@ double referenceSpeed(const Eigen::Vector3d& chord, double max_horizontal_veloci
 }
 
 kino_rrt_star::kino_rrt_star() : model_(&KinoModel::fromName("basic")) {}
+
+double kino_rrt_star::wrapAngle(double angle) {
+    return std::atan2(std::sin(angle), std::cos(angle));
+}
 
 void kino_rrt_star::setModel(const std::string& name, double max_acceleration, double max_jerk, double max_snap) {
     model_ = &KinoModel::fromName(name);
@@ -235,7 +239,7 @@ bool kino_rrt_star::areStatesCollisionFree(const Trajectory* trajectory, const D
 
 bool kino_rrt_star::arePositionsCollisionFree(const Trajectory* parent, const std::vector<Eigen::Vector3d>& positions, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges) {
     double band_distance = 0.0;
-    bool escaping = parent && distance_at(parent->TrajectoryPoints.back()->point.head<3>(), &band_distance) && band_distance < uav_radius;
+    bool escaping = parent && insideRadius(distance_at, parent->TrajectoryPoints.back()->point.head<3>(), uav_radius, &band_distance);
     for (const Eigen::Vector3d& position : positions) {
         double distance = 0.0;
         if (!distance_at(position, &distance)) {
@@ -258,7 +262,7 @@ bool kino_rrt_star::arePositionsCollisionFree(const Trajectory* parent, const st
 
 kino_rrt_star::StopFn kino_rrt_star::stopsEdge(const Trajectory* parent, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges) {
     double parent_distance = 0.0;
-    if (distance_at(parent->TrajectoryPoints.back()->point.head<3>(), &parent_distance) && parent_distance < uav_radius) {
+    if (insideRadius(distance_at, parent->TrajectoryPoints.back()->point.head<3>(), uav_radius, &parent_distance)) {
         return nullptr;
     }
     return [distance_at, uav_radius, optimistic_edges](const Eigen::Vector3d& position) {

@@ -94,9 +94,13 @@ def wrap(a):
     return (a + np.pi) % (2.0 * np.pi) - np.pi
 
 
+def name_of(run):
+    return os.path.join(os.path.basename(os.path.dirname(os.path.abspath(run))), os.path.basename(os.path.abspath(run)))
+
+
 class Run:
     def __init__(self, run):
-        self.name = os.path.join(os.path.basename(os.path.dirname(os.path.abspath(run))), os.path.basename(os.path.abspath(run)))
+        self.name = name_of(run)
         self.sent = []
         cmd, ref, state, edge, replan, roots = [], [], [], [], [], []
         blocks = {}
@@ -440,7 +444,7 @@ def xyz(v):
 
 class PlannedRun:
     def __init__(self, run):
-        self.name = os.path.join(os.path.basename(os.path.dirname(os.path.abspath(run))), os.path.basename(os.path.abspath(run)))
+        self.name = name_of(run)
         with open(os.path.join(run, 'rosparams.yaml')) as f:
             model = MODEL_RE.search(f.read())
         self.model = model.group(1) if model else 'none'

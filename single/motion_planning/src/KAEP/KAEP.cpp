@@ -331,7 +331,7 @@ void KAEP::localPlanner() {
         } else {
             root_node = std::make_unique<kino_rrt_star::Node>(next_start.point, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
         }
-        Root= std::make_unique<kino_rrt_star::Trajectory>(std::move(root_node));
+        Root = std::make_unique<kino_rrt_star::Trajectory>(std::move(root_node));
     } else if (best_branch.size() > 1) {
         std::unique_ptr<kino_rrt_star::Node> root_node;
         if (!reset_velocity) {
@@ -394,6 +394,7 @@ void KAEP::localPlanner() {
         const bool no_edge = j == 1 && (collision_id_counter_ >= kMaxRootRejects || timeline_.timeToRoot(ros::Time::now().toSec()) <= 0.0);
         if (moving_root && (no_edge || timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm()))) {
             ROS_WARN("[KAEP]: %s after %.1fs (tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", (ros::WallTime::now() - plan_start_).toSec(), j, root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, root_ptr->TrajectoryPoints.back()->point.head<3>()));
+            scorePending(true);
             reset_velocity = true;
             restart_from_rest_ = true;
             best_branch.clear();
@@ -416,6 +417,7 @@ void KAEP::localPlanner() {
                 const bool root_known = voxblox_server_.getEsdfMapPtr() && voxblox_server_.getEsdfMapPtr()->getDistanceAtPosition(root_ptr->TrajectoryPoints.back()->point.head<3>(), &root_distance);
                 ROS_WARN("[KAEP]: Backtracking (%s after %.1fs, tree=%d) -> executed node %zu; root speed %.2f m/s, root distance %s%.2f m",
                          boxed_in ? "boxed-in" : "timeout", plan_elapsed, j, executed_path_.size(), root_ptr->TrajectoryPoints.back()->velocity.norm(), root_known ? "" : "unknown ", root_distance);
+                scorePending(true);
                 best_branch.clear();
                 publishStatus("backtrack");
                 return;
@@ -447,7 +449,9 @@ void KAEP::localPlanner() {
             ++j;
         }
         generation_time_ += ros::WallTime::now() - branch_t0;
-        scorePending(false);
+        if (!best_branch.empty()) {
+            scorePending(false);
+        }
 
         if (j >= N_max && best_score_ > g_zero) {
             break;
@@ -507,6 +511,7 @@ void KAEP::localPlanner() {
 
         if (j > N_termination) {
             ROS_INFO("[KAEP]: Going to Global Planning");
+            scorePending(true);
             KinoRRTStar.clearKDTree();
             best_branch.clear();
             clearMarkers();
@@ -765,10 +770,10 @@ void KAEP::getBestGlobalTrajectory(const std::vector<kino_rrt_star::Trajectory*>
     for (kino_rrt_star::Trajectory* edge = best_global_trajectory; edge->parent; edge = edge->parent) {
         path.push_back(edge);
     }
-    for (auto edge = path.rbegin(); edge != path.rend(); ++edge) {
-        const double heading = *edge == best_global_trajectory ? (*edge)->target_heading : (*edge)->TrajectoryPoints.back()->point[3];
-        KinoRRTStar.steer_trajectory_angular((*edge)->parent, heading, max_heading_velocity, max_heading_accel, *edge);
+    for (auto edge = path.rbegin(); *edge != best_global_trajectory; ++edge) {
+        KinoRRTStar.steer_trajectory_angular((*edge)->parent, (*edge)->TrajectoryPoints.back()->point[3], max_heading_velocity, max_heading_accel, *edge);
     }
+    evaluateGains({best_global_trajectory});
 
     visualize_best_trajectory(best_global_trajectory, ns);
 }
