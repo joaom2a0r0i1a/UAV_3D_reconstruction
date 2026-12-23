@@ -401,7 +401,7 @@ while [ "$(good_runs)" -lt "$TARGET_RUNS" ]; do
     echo ">>> [$LABEL] run $((have + 1))/$TARGET_RUNS — attempt $attempt ($(date +%H:%M:%S))"
     # Forward every campaign setting to the container
     fwd=()
-    for v in $(compgen -e | grep -E '^(PLANNER_|AEP_|RH_NBVP_|VOXEL_)'); do fwd+=(-e "$v=${!v}"); done
+    for v in $(compgen -e | grep -E '^(PLANNER_|AEP_|RH_NBVP_|KAEP_|VOXEL_)'); do fwd+=(-e "$v=${!v}"); done
     docker exec "${fwd[@]}" -e EXP_CONFIG_SPEC="$SPEC" -e AEP_EARLY_STOP="${AEP_EARLY_STOP:-false}" -e AEP_EARLY_STOP_GRACE="${AEP_EARLY_STOP_GRACE:-60.0}" -e VOXEL_SIZE="${VOXEL_SIZE:-0.2}" -w "$ONE_CTR" "$CONTAINER" bash -lc "./run_experiments.sh explore 1 $SIM_TIME"
     rc=$?
     post=$(ls -1d "$LABELDIR"/2* 2>/dev/null | sort)

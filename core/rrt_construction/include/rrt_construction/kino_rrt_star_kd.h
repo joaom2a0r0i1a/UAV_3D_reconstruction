@@ -4,6 +4,7 @@
 #include <Eigen/Dense>
 #include <chrono>
 #include <functional>
+#include <limits>
 #include <random>
 #include <algorithm>
 #include <string>
@@ -43,6 +44,7 @@ class kino_rrt_star {
 
         double target_heading = 0.0;
         Eigen::Vector3d target_accel = Eigen::Vector3d::Zero();
+        int rejects_in_a_row = 0;
 
         Trajectory();
         Trajectory(std::unique_ptr<Node> Node);
@@ -117,7 +119,7 @@ class kino_rrt_star {
 
     kino_rrt_star();
 
-    void setModel(const std::string& name);
+    void setModel(const std::string& name, double max_acceleration, double max_jerk, double max_snap);
     const KinoModel& model() const { return *model_; }
 
     Trajectory* addKDTreeTrajectory(std::unique_ptr<Trajectory> newTrajectory);
@@ -151,6 +153,12 @@ class kino_rrt_star {
 
     void steer_trajectory_angular(Trajectory* fromTrajectory, double target_heading, double max_heading_velocity, double max_heading_acceleration, Trajectory* toChangeTrajectory);
 
+    /// True at a position that already rules the edge out.
+    using StopFn = std::function<bool(const Eigen::Vector3d&)>;
+
+    /// The positions of steer_trajectory_linear's edge, without building it; empty when one of them stops it.
+    const std::vector<Eigen::Vector3d>& edgePositions(const Trajectory* fromTrajectory, double max_horizontal_velocity, double max_vertical_velocity, Eigen::Vector3d accel, double duration = kDefaultEdgeDuration, const StopFn& stops = nullptr);
+
     static bool headingReached(const Trajectory* trajectory, double target_heading);
 
     static double minTimeBound(const Eigen::Vector3d& displacement, double max_horizontal_velocity, double max_vertical_velocity);
@@ -158,6 +166,11 @@ class kino_rrt_star {
     void repropagate(const Trajectory* trajectory, Trajectory* newParent, double max_horizontal_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory);
 
     static bool areStatesCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges);
+
+    static bool arePositionsCollisionFree(const Trajectory* parent, const std::vector<Eigen::Vector3d>& positions, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges);
+
+    /// Stops an edge at the first position arePositionsCollisionFree refuses; an edge that escapes a wall is never stopped.
+    static StopFn stopsEdge(const Trajectory* parent, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges);
 
     static TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch, int spliceIndex);
 
@@ -180,8 +193,12 @@ class kino_rrt_star {
     std::unique_ptr<Tree> kdtree_;
     KDTree_data tree_data_;
     const KinoModel* model_;
+    double max_acceleration_ = std::numeric_limits<double>::infinity();
+    double max_jerk_ = std::numeric_limits<double>::infinity();
+    double max_snap_ = std::numeric_limits<double>::infinity();
     double edge_time_us_ = 0.0;
     long edge_states_ = 0;
+    std::vector<Eigen::Vector3d> edge_positions_;
 };
 
 #endif

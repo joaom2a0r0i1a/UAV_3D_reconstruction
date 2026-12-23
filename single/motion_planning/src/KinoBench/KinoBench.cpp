@@ -2,6 +2,7 @@
 #include "motion_planning/kino_reference.h"
 
 #include <mrs_lib/attitude_converter.h>
+#include <rrt_construction/kino_model.h>
 
 #include <cmath>
 #include <fstream>
@@ -11,7 +12,7 @@ namespace {
 
 constexpr double kClimbTolerance = 0.3;
 constexpr int kBoxAttempts = 100;
-constexpr double kBrakeStopSec = 1.0;
+constexpr double kGotoLoadSec = 0.5;
 
 double wrapAngle(double angle) {
     return std::atan2(std::sin(angle), std::cos(angle));
@@ -24,19 +25,14 @@ KinoBench::KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
     param_loader.loadParam("uav_namespace", ns_);
     param_loader.loadParam("frame_id", frame_id_);
     param_loader.loadParam("timer_main/rate", timer_main_rate_);
-    param_loader.loadParam("uav_parameters/max_horizontal_vel", max_horizontal_velocity_);
-    param_loader.loadParam("uav_parameters/max_vertical_vel", max_vertical_velocity_);
-    param_loader.loadParam("uav_parameters/max_accel", max_accel_);
     param_loader.loadParam("uav_parameters/max_heading_vel", max_heading_velocity_);
     param_loader.loadParam("uav_parameters/max_heading_accel", max_heading_accel_);
-    std::string kino_model;
-    param_loader.loadParam("path/kino_model", kino_model);
-    lib_.setModel(kino_model);
+    param_loader.loadParam("path/kino_model", kino_model_);
     param_loader.loadParam("bench/replan_time_left", replan_time_left_);
     param_loader.loadParam("bench/start/x", start_x_);
     param_loader.loadParam("bench/start/y", start_y_);
     param_loader.loadParam("bench/start/altitude", altitude_);
-    param_loader.loadParam("bench/start/heading", start_heading_param_);
+    param_loader.loadParam("bench/start/heading", start_heading_);
     param_loader.loadParam("bench/box/min_x", box_min_x_);
     param_loader.loadParam("bench/box/max_x", box_max_x_);
     param_loader.loadParam("bench/box/min_y", box_min_y_);
@@ -47,11 +43,23 @@ KinoBench::KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
     param_loader.loadParam("bench/seed", seed_);
     param_loader.loadParam("bench/plan_delay_min", plan_delay_min_);
     param_loader.loadParam("bench/plan_delay_max", plan_delay_max_);
+    param_loader.loadParam("bench/late_every", late_every_);
+    param_loader.loadParam("bench/late_plan_delay", late_plan_delay_);
     param_loader.loadParam("bench/replay_file", replay_file_);
+    std::vector<std::string> constraints;
+    std::vector<double> max_velocity, max_accel, max_jerk, max_snap;
+    param_loader.loadParam("bench/constraints", constraints);
+    param_loader.loadParam("bench/max_velocity", max_velocity);
+    param_loader.loadParam("bench/max_accel", max_accel);
+    param_loader.loadParam("bench/max_jerk", max_jerk);
+    param_loader.loadParam("bench/max_snap", max_snap);
     if (!param_loader.loadedSuccessfully()) {
         ROS_ERROR("[KinoBench]: could not load all parameters");
         ros::shutdown();
         return;
+    }
+    for (size_t i = 0; i < constraints.size(); ++i) {
+        speeds_.push_back({constraints[i], max_velocity.at(i), max_accel.at(i), max_jerk.at(i), max_snap.at(i)});
     }
     if (!replay_file_.empty() && !loadReplay()) {
         ROS_ERROR("[KinoBench]: no references in %s", replay_file_.c_str());
@@ -59,8 +67,6 @@ KinoBench::KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
         return;
     }
 
-    srand(static_cast<unsigned>(seed_));
-    gen_.seed(static_cast<unsigned>(seed_));
     buildScript();
 
     pub_start_ = nh_private_.advertise<std_msgs::Bool>("simulation_ready", 1);
@@ -82,6 +88,7 @@ KinoBench::KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
     ss_start_ = nh_private_.advertiseService("start_in", &KinoBench::callbackStart, this);
     ss_stop_ = nh_private_.advertiseService("stop_in", &KinoBench::callbackStop, this);
     sc_trajectory_reference_ = mrs_lib::ServiceClientHandler<mrs_msgs::TrajectoryReferenceSrv>(nh_private_, "trajectory_reference_out");
+    sc_set_constraints_ = mrs_lib::ServiceClientHandler<mrs_msgs::String>(nh_private_, "set_constraints_out");
 
     timer_main_ = nh_private_.createTimer(ros::Duration(1.0 / timer_main_rate_), &KinoBench::timerMain, this);
     is_initialized_ = true;
@@ -113,7 +120,7 @@ bool KinoBench::loadReplay() {
     start_x_ = start[0];
     start_y_ = start[1];
     altitude_ = start[2];
-    start_heading_param_ = start[3];
+    start_heading_ = start[3];
     return true;
 }
 
@@ -142,88 +149,88 @@ void KinoBench::replayStep() {
 
 void KinoBench::buildScript() {
     const double half_pi = M_PI / 2.0;
-    auto add = [this](const std::string& set, const Eigen::Vector3d& accel, double heading_offset) {
-        script_.push_back({set, accel, heading_offset, false, false, false, false});
-    };
-    auto add_brake = [this](const std::string& set) {
-        script_.push_back({set, Eigen::Vector3d::Zero(), 0.0, false, false, false, true});
-    };
-    add("straight", Eigen::Vector3d(1, 0, 0), 0.0);
-    for (int i = 0; i < 3; ++i) {
-        add("straight", Eigen::Vector3d::Zero(), 0.0);
-    }
-    add_brake("stop");
-    add("stop", Eigen::Vector3d::Zero(), 0.0);
-    add("end_brake", Eigen::Vector3d(1, 0, 0), 0.0);
-    script_.push_back({"end_brake", Eigen::Vector3d::Zero(), 0.0, false, true, false, false});
-    script_.push_back({"end_brake", Eigen::Vector3d::Zero(), 0.0, false, true, true, false});
-    add("end_brake", Eigen::Vector3d::Zero(), 0.0);
-    add("turns", Eigen::Vector3d(1, 0, 0), 0.0);
-    add("turns", Eigen::Vector3d(-0.7, 0.7, 0), half_pi);
-    add("turns", Eigen::Vector3d(0.7, -0.7, 0), 0.0);
-    add("turns", Eigen::Vector3d(-0.7, 0.7, 0), half_pi);
-    add_brake("turns");
-    add("climb", Eigen::Vector3d(0, 0, 1), 0.0);
-    add("climb", Eigen::Vector3d(0, 0, -1), 0.0);
-    add("climb", Eigen::Vector3d(0, 0, -1), 0.0);
-    add("climb", Eigen::Vector3d(0, 0, 1), 0.0);
-    add_brake("climb");
-    add("yaw_sweep", Eigen::Vector3d::Zero(), half_pi);
-    add("yaw_sweep", Eigen::Vector3d::Zero(), -half_pi);
-    add("yaw_sweep", Eigen::Vector3d::Zero(), M_PI);
-    add("yaw_sweep", Eigen::Vector3d::Zero(), 0.0);
-    add("yaw_sweep", Eigen::Vector3d(1, 0, 0), half_pi);
-    add("yaw_sweep", Eigen::Vector3d::Zero(), -half_pi);
-    add_brake("yaw_sweep");
-    for (int i = 0; i < random_edges_; ++i) {
-        script_.push_back({"random", Eigen::Vector3d::Zero(), 0.0, true, false, false, false});
+    for (size_t speed = 0; speed < speeds_.size(); ++speed) {
+        auto add = [this, speed](const Eigen::Vector3d& accel_share, double heading_offset) {
+            script_.push_back({speed, speeds_[speed].max_accel * accel_share, heading_offset, false, false});
+        };
+        add(Eigen::Vector3d(0, 1, 0), 0.0);
+        add(Eigen::Vector3d(0, -1, 0), 0.0);
+        add(Eigen::Vector3d(0, 1, 0), half_pi);
+        add(Eigen::Vector3d(0.7, -0.7, 0), 0.0);
+        add(Eigen::Vector3d(-0.7, -0.7, 0), -half_pi);
+        add(Eigen::Vector3d(0, 1, 0.4), M_PI);
+        add(Eigen::Vector3d(0, 0, -0.8), 0.0);
+        add(Eigen::Vector3d(0, -1, 0.4), half_pi);
+        for (int i = 0; i < random_edges_; ++i) {
+            script_.push_back({speed, Eigen::Vector3d::Zero(), 0.0, true, false});
+        }
+        script_.push_back({speed, Eigen::Vector3d::Zero(), 0.0, false, true});
     }
 }
 
+bool KinoBench::setSpeed(size_t speed) {
+    const Speed& next = speeds_[speed];
+    mrs_msgs::String srv;
+    srv.request.value = next.constraints;
+    if (!sc_set_constraints_.call(srv) || !srv.response.success) {
+        ROS_ERROR("[KinoBench]: constraints %s refused: %s", next.constraints.c_str(), srv.response.message.c_str());
+        return false;
+    }
+    lib_.setModel(kino_model_, next.max_accel, next.max_jerk, next.max_snap);
+    if (lib_.model().mirrored) {
+        corrector_ = std::make_unique<kino_reference::Corrector>(nh_private_, KinoTracking{next.max_velocity, next.max_accel, next.max_jerk, next.max_snap}, ns_ + "/" + frame_id_, "KinoBench");
+    }
+    speeds_flown_ = speed + 1;
+    ROS_INFO("[KinoBench]: Speed %s start, limits %.1f m/s %.1f m/s^2", next.constraints.c_str(), next.max_velocity, next.max_accel);
+    return true;
+}
+
+bool KinoBench::insideBox(const Eigen::Vector4d& p) const {
+    return p[0] >= box_min_x_ && p[0] <= box_max_x_ && p[1] >= box_min_y_ && p[1] <= box_max_y_ && p[2] >= box_min_z_ && p[2] <= box_max_z_;
+}
+
 bool KinoBench::insideBox(const kino_rrt_star::Trajectory& edge) const {
-    auto inside = [this](const Eigen::Vector3d& p) {
-        return p[0] >= box_min_x_ && p[0] <= box_max_x_ && p[1] >= box_min_y_ && p[1] <= box_max_y_ && p[2] >= box_min_z_ && p[2] <= box_max_z_;
-    };
     for (const auto& node : edge.TrajectoryPoints) {
-        if (!inside(node->point.head<3>())) {
+        if (!insideBox(node->point)) {
             return false;
         }
     }
-    const kino_rrt_star::Node& end = *edge.TrajectoryPoints.back();
-    return inside(end.point.head<3>() + end.velocity * kBrakeStopSec);
+    return true;
+}
+
+std::unique_ptr<kino_rrt_star::Trajectory> KinoBench::brakeEdge(kino_rrt_star::Trajectory* from, const Speed& speed) {
+    const kino_rrt_star::Node& start = *from->TrajectoryPoints.back();
+    Eigen::Vector3d brake = -start.velocity / kino_rrt_star::kDefaultEdgeDuration;
+    auto edge = std::make_unique<kino_rrt_star::Trajectory>();
+    lib_.steer_trajectory(from, speed.max_velocity, speed.max_velocity, start.point[3], brake, max_heading_velocity_, max_heading_accel_, edge);
+    return edge;
 }
 
 std::unique_ptr<kino_rrt_star::Trajectory> KinoBench::steerEdge(kino_rrt_star::Trajectory* root, const EdgeCommand& command) {
     std::uniform_real_distribution<double> heading(-M_PI, M_PI);
     const Eigen::Matrix3d bench_to_world = Eigen::AngleAxisd(start_heading_, Eigen::Vector3d::UnitZ()).toRotationMatrix();
-    const kino_rrt_star::Node& start = *root->TrajectoryPoints.back();
-    auto brake_edge = [&]() {
-        Eigen::Vector3d brake = -0.5 * start.velocity;
-        auto edge = std::make_unique<kino_rrt_star::Trajectory>();
-        lib_.steer_trajectory(root, max_horizontal_velocity_, max_vertical_velocity_, start.point[3], brake, max_heading_velocity_, max_heading_accel_, edge);
-        return edge;
-    };
-    if (command.brake) {
-        return brake_edge();
+    const Speed& speed = speeds_[command.speed];
+    if (command.brake_to_stop) {
+        return brakeEdge(root, speed);
     }
     for (int attempt = 0; attempt < kBoxAttempts; ++attempt) {
         Eigen::Vector3d accel = bench_to_world * command.accel_bench_frame;
         double target = wrapAngle(start_heading_ + command.heading_offset);
         if (command.random) {
-            lib_.computeAccelerationSampling(max_accel_, accel);
+            lib_.computeAccelerationSampling(speed.max_accel, accel);
             target = heading(gen_);
         }
         auto edge = std::make_unique<kino_rrt_star::Trajectory>();
-        lib_.steer_trajectory(root, max_horizontal_velocity_, max_vertical_velocity_, target, accel, max_heading_velocity_, max_heading_accel_, edge);
-        if (insideBox(*edge)) {
+        lib_.steer_trajectory(root, speed.max_velocity, speed.max_velocity, target, accel, max_heading_velocity_, max_heading_accel_, edge);
+        if (insideBox(*edge) && insideBox(*brakeEdge(edge.get(), speed))) {
             return edge;
         }
         if (!command.random) {
             break;
         }
     }
-    ROS_WARN("[KinoBench]: edge of set %s leaves the bench box, braking instead", command.set.c_str());
-    return brake_edge();
+    ROS_WARN("[KinoBench]: edge %zu leaves the bench box, braking instead", next_command_);
+    return brakeEdge(root, speed);
 }
 
 void KinoBench::initialize() {
@@ -247,11 +254,18 @@ void KinoBench::initialize() {
     }
     ros::Duration(0.5).sleep();
 
-    ROS_INFO("[KinoBench]: Climbing to the bench start [%.1f, %.1f, %.1f, %.2f]", start_x_, start_y_, altitude_, start_heading_param_);
+    flyToStart();
+}
+
+void KinoBench::flyToStart() {
+    mrs_msgs::ReferenceStamped reference;
+    reference.header.frame_id = ns_ + "/" + frame_id_;
+    reference.header.stamp = ros::Time::now();
+    ROS_INFO("[KinoBench]: Flying to the bench start [%.1f, %.1f, %.1f, %.2f]", start_x_, start_y_, altitude_, start_heading_);
     reference.reference.position.x = start_x_;
     reference.reference.position.y = start_y_;
     reference.reference.position.z = altitude_;
-    reference.reference.heading = start_heading_param_;
+    reference.reference.heading = start_heading_;
     pub_initial_reference_.publish(reference);
 }
 
@@ -261,30 +275,33 @@ void KinoBench::planStep() {
         return;
     }
     const EdgeCommand& command = script_[next_command_];
-    if (command.set != current_set_) {
-        current_set_ = command.set;
-        ++sets_flown_;
-        size_t in_set = 0;
-        for (size_t k = next_command_; k < script_.size() && script_[k].set == command.set; ++k) {
-            ++in_set;
+    if (command.speed >= speeds_flown_) {
+        if (!setSpeed(command.speed)) {
+            changeState(State::Stopped);
+            return;
         }
-        ROS_INFO("[KinoBench]: Set %s start (%zu edges)", command.set.c_str(), in_set);
+        if (last_end_) {
+            last_end_.reset();
+            timeline_.reset();
+            flyToStart();
+            ros::Duration(kGotoLoadSec).sleep();
+            changeState(State::Climb);
+            return;
+        }
     }
+    srand(static_cast<unsigned>(seed_ + next_command_));
+    gen_.seed(static_cast<unsigned>(seed_ + next_command_));
+    const bool late = next_command_ % late_every_ == static_cast<size_t>(late_every_ - 1);
+    const double plan_delay = late ? late_plan_delay_ : std::uniform_real_distribution<double>(plan_delay_min_, plan_delay_max_)(gen_);
 
-    const kino_rrt_star::Node at_rest(last_end_ ? last_end_->point : pose_, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
+    const kino_rrt_star::Node at_rest(last_end_ ? last_end_->point : Eigen::Vector4d(start_x_, start_y_, altitude_, start_heading_), Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
     const bool from_rest = !last_end_ || holding_;
     auto root = std::make_unique<kino_rrt_star::Trajectory>(std::make_unique<kino_rrt_star::Node>(from_rest ? at_rest : *last_end_));
     const ros::WallTime plan_t0 = ros::WallTime::now();
     lib_.resetEdgeStats();
-    std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> edges;
-    edges.push_back(steerEdge(root.get(), command));
-    holding_ = command.fly_to_end;
-    for (size_t k = next_command_ + 1; k < script_.size() && script_[k].chained; ++k) {
-        edges.push_back(steerEdge(edges.back().get(), script_[k]));
-        holding_ = holding_ || script_[k].fly_to_end;
-    }
+    const std::unique_ptr<kino_rrt_star::Trajectory> edge = steerEdge(root.get(), command);
+    holding_ = command.brake_to_stop;
 
-    const double plan_delay = std::uniform_real_distribution<double>(plan_delay_min_, plan_delay_max_)(gen_);
     ros::Duration(plan_delay).sleep();
     const long edge_states = lib_.edgeStates();
     ROS_INFO("[KinoBench]: Replan planning time %.1f ms", (ros::WallTime::now() - plan_t0).toSec() * 1000.0);
@@ -292,27 +309,26 @@ void KinoBench::planStep() {
 
     std::vector<Eigen::Vector4d> branch;
     std::vector<kino_rrt_star::Node> committed;
-    for (const auto& edge : edges) {
-        for (const auto& node : edge->TrajectoryPoints) {
-            branch.push_back(node->point);
-            committed.push_back(*node);
-        }
+    for (const auto& node : edge->TrajectoryPoints) {
+        branch.push_back(node->point);
+        committed.push_back(*node);
     }
     const double send_time = ros::Time::now().toSec();
     const kino_reference::Send reference = timeline_.next(send_time, branch);
-    const mrs_msgs::TrajectoryReference trajectory = kino_reference::makeTrajectory(reference.reference, send_time, ns_ + "/" + frame_id_, ++iteration_);
+    const auto room = [this](const Eigen::Vector4d& p) { return std::min({p[0] - box_min_x_, box_max_x_ - p[0], p[1] - box_min_y_, box_max_y_ - p[1], p[2] - box_min_z_, box_max_z_ - p[2]}); };
+    ++iteration_;
+    const kino_rrt_star::TimedReference shifted = corrector_ ? corrector_->shift(reference.reference, send_time, iteration_, room) : reference.reference;
+    const mrs_msgs::TrajectoryReference trajectory = kino_reference::makeTrajectory(shifted, send_time, ns_ + "/" + frame_id_, iteration_);
     if (!kino_reference::send(sc_trajectory_reference_, trajectory, pub_sent_trajectory_, "KinoBench")) {
         changeState(State::Stopped);
         return;
     }
     pub_planned_states_.publish(kino_reference::makePlannedStates(reference, committed, ns_ + "/" + frame_id_, iteration_));
     timeline_.sent(reference, control_manager_diag_.tracker_status, ros::Time::now());
-    last_end_ = std::make_unique<kino_rrt_star::Node>(*edges.back()->TrajectoryPoints.back());
-    for (const auto& edge : edges) {
-        const Eigen::Vector4d& end = edge->TrajectoryPoints.back()->point;
-        ++next_command_;
-        ROS_INFO("[KinoBench]: Edge sent set=%s %zu/%zu end [%.2f, %.2f, %.2f, %.2f] plan delay %.2f s%s", command.set.c_str(), next_command_, script_.size(), end[0], end[1], end[2], end[3], plan_delay, holding_ ? " held to the end" : "");
-    }
+    last_end_ = std::make_unique<kino_rrt_star::Node>(*edge->TrajectoryPoints.back());
+    const Eigen::Vector4d& end = last_end_->point;
+    ++next_command_;
+    ROS_INFO("[KinoBench]: Edge sent %zu/%zu end [%.2f, %.2f, %.2f, %.2f] plan delay %.2f s%s", next_command_, script_.size(), end[0], end[1], end[2], end[3], plan_delay, holding_ ? " held to the end" : "");
     changeState(State::Moving);
 }
 
@@ -348,7 +364,6 @@ void KinoBench::timerMain(const ros::TimerEvent& event) {
             break;
         case State::Climb:
             if (!have_goal && (pose_.head<3>() - Eigen::Vector3d(start_x_, start_y_, altitude_)).norm() < kClimbTolerance) {
-                start_heading_ = pose_[3];
                 changeState(State::Planning);
             }
             break;
@@ -377,7 +392,7 @@ void KinoBench::timerMain(const ros::TimerEvent& event) {
         }
         case State::Draining:
             if (!have_goal) {
-                ROS_INFO("[KinoBench]: Bench done: %zu edges in %d sets", next_command_, sets_flown_);
+                ROS_INFO("[KinoBench]: Bench done: %zu edges at %zu speeds", next_command_, speeds_flown_);
                 changeState(State::Stopped);
             }
             break;

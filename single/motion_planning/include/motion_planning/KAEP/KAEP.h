@@ -54,6 +54,9 @@ class KAEP {
 
     double getMapDistance(const Eigen::Vector3d& position) const;
     bool isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const;
+    bool canBrake(kino_rrt_star::Trajectory* trajectory);
+    double knownRoom(const Eigen::Vector3d& position) const;
+    void resetTimeline();
     void publishStatus(const std::string& mode);
     void evaluateGains(const std::vector<kino_rrt_star::Trajectory*>& trajectories);
     void GetTransformation();
@@ -192,6 +195,7 @@ class KAEP {
     kino_rrt_star::Trajectory* previous_best_global_trajectory = nullptr;
     kino_rrt_star::Node next_start{Eigen::Vector4d::Zero(), Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()};
     kino_reference::Timeline timeline_;
+    std::unique_ptr<kino_reference::Corrector> corrector_;
     bool goto_active_ = false;
 
     // Global Planner variables

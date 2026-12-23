@@ -40,6 +40,10 @@ mrs_uav_managers:
 
   constraint_manager:
 
+    # external(f450.yaml): allows the rtk estimator only slow and medium
+    allowed_constraints:
+      rtk: ["slow", "medium", "fast"]
+
     slow:
 
       horizontal:
@@ -74,6 +78,62 @@ mrs_uav_managers:
         yaw: 10.0
 
       tilt: 60.0 # [deg]
+
+    medium:
+
+      horizontal:
+        speed: 2.5
+        acceleration: 2.5
+        jerk: 40.0
+        snap: 40.0
+
+      vertical:
+
+        ascending:
+          speed: 2.5
+          acceleration: 2.5
+          jerk: 40.0
+          snap: 40.0
+
+        descending:
+          speed: 2.5
+          acceleration: 2.5
+          jerk: 40.0
+          snap: 40.0
+
+      heading:
+        speed: 2.0
+        acceleration: 2.0
+        jerk: 10.0
+        snap: 10.0
+
+    fast:
+
+      horizontal:
+        speed: 5.0
+        acceleration: 5.0
+        jerk: 60.0
+        snap: 60.0
+
+      vertical:
+
+        ascending:
+          speed: 5.0
+          acceleration: 5.0
+          jerk: 60.0
+          snap: 60.0
+
+        descending:
+          speed: 5.0
+          acceleration: 5.0
+          jerk: 60.0
+          snap: 60.0
+
+      heading:
+        speed: 2.0
+        acceleration: 2.0
+        jerk: 10.0
+        snap: 10.0
 
 mrs_uav_trajectory_generation:
 

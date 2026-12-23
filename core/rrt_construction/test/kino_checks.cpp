@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -19,15 +20,16 @@ constexpr double kYawTolerance = 0.2;
 constexpr double kReachableYawTime = 1.6;
 constexpr double kMaxSeedSpeed = 0.9;
 
-constexpr double kTrackerSnap = 20.0;
 constexpr double kMaxTiltStep = 0.06;
+constexpr double kGravity = 9.81;
+const ka::Limits kSpeeds[] = {{}, {2.5, 2.5, 2.5, 2.0, 2.0, 40.0, 40.0}, {5.0, 5.0, 5.0, 2.0, 2.0, 60.0, 60.0}};
 
 int failed_cases = 0;
 std::string model_name = "basic";
 
-kino_rrt_star modelLib() {
+kino_rrt_star modelLib(const ka::Limits& limits = {}) {
     kino_rrt_star lib;
-    lib.setModel(model_name);
+    lib.setModel(model_name, limits.a_max, limits.max_jerk, limits.max_snap);
     return lib;
 }
 
@@ -417,7 +419,7 @@ std::vector<ka::Node> flownChain(kino_rrt_star& lib, std::mt19937& gen, const ka
 }
 
 void caseK9(const ka::Limits& limits) {
-    kino_rrt_star lib = modelLib();
+    kino_rrt_star lib = modelLib(limits);
     const KinoModel& model = lib.model();
     std::mt19937 gen(9);
     double speed = 0.0, climb = 0.0, accel = 0.0, jerk = 0.0, heading_rate = 0.0, heading_accel = 0.0;
@@ -433,9 +435,11 @@ void caseK9(const ka::Limits& limits) {
             heading_accel = std::max(heading_accel, std::abs(states[k].heading_rate - states[k - 1].heading_rate) / kDt);
         }
     }
-    const bool pass = speed <= limits.max_horizontal_velocity + model.velocity_overshoot + kEps && climb <= limits.max_vertical_velocity + model.velocity_overshoot + kEps && accel <= limits.a_max + kEps && jerk <= model.max_jerk + kEps && heading_rate <= limits.heading_vel + kEps && heading_accel <= limits.heading_accel + kEps;
+    const double overshoot = model.velocity_overshoot * limits.a_max;
+    const double max_jerk = model.continuous_acceleration ? limits.max_jerk : std::numeric_limits<double>::infinity();
+    const bool pass = speed <= limits.max_horizontal_velocity + overshoot + kEps && climb <= limits.max_vertical_velocity + overshoot + kEps && accel <= limits.a_max + kEps && jerk <= max_jerk + kEps && heading_rate <= limits.heading_vel + kEps && heading_accel <= limits.heading_accel + kEps;
     char buf[300];
-    std::snprintf(buf, sizeof(buf), "300 chains of 6 edges, worst: speed %.3f climb %.3f (limit 1 + %.2f), acceleration %.3f (1), jerk %.2f (%.0f), heading rate %.3f (2), heading acceleration %.3f (2)", speed, climb, model.velocity_overshoot, accel, jerk, model.max_jerk, heading_rate, heading_accel);
+    std::snprintf(buf, sizeof(buf), "300 chains of 6 edges, worst: speed %.3f climb %.3f (limit %.1f + %.2f), acceleration %.3f (%.1f), jerk %.2f (%.0f), heading rate %.3f (2), heading acceleration %.3f (2)", speed, climb, limits.max_horizontal_velocity, overshoot, accel, limits.a_max, jerk, max_jerk, heading_rate, heading_accel);
     report("K9", pass, buf);
 }
 
@@ -443,8 +447,12 @@ double tiltOf(const Eigen::Vector3d& acceleration) {
     return std::acos((kino_rrt_star::attitudeFrom(acceleration, 0.0) * Eigen::Vector3d::UnitZ()).z());
 }
 
+double steepestTiltRate(const ka::Limits& limits) {
+    return std::sqrt(2.0 * limits.max_snap * limits.a_max) / (kGravity - limits.a_max);
+}
+
 void caseK10(const ka::Limits& limits, bool judge_as_continuous) {
-    kino_rrt_star lib = modelLib();
+    kino_rrt_star lib = modelLib(limits);
     if (!lib.model().continuous_acceleration && !judge_as_continuous) {
         std::printf("%s K10 EXEMPT declares no continuous acceleration\n", model_name.c_str());
         return;
@@ -465,24 +473,61 @@ void caseK10(const ka::Limits& limits, bool judge_as_continuous) {
             tilt_step = std::max(tilt_step, std::abs(tiltOf(states[join].acceleration) - tiltOf(states[join - 1].acceleration)));
         }
     }
-    const bool pass = jerk_change <= kTrackerSnap * kDt + kEps && tilt_step <= kMaxTiltStep;
+    const double max_tilt_step = kMaxTiltStep * steepestTiltRate(limits) / steepestTiltRate(kSpeeds[0]);
+    const bool pass = jerk_change <= limits.max_snap * kDt + kEps && tilt_step <= max_tilt_step;
     char buf[300];
-    std::snprintf(buf, sizeof(buf), "at 1500 joins, each a replan root copied from the last state: worst jerk change %.2f m/s^3 (limit %.2f), acceleration step %.3f m/s^2, tilt step %.4f rad (limit %.2f)", jerk_change, kTrackerSnap * kDt, accel_step, tilt_step, kMaxTiltStep);
+    std::snprintf(buf, sizeof(buf), "at 1500 joins, each a replan root copied from the last state: worst jerk change %.2f m/s^3 (limit %.2f), acceleration step %.3f m/s^2, tilt step %.4f rad (limit %.2f)", jerk_change, limits.max_snap * kDt, accel_step, tilt_step, max_tilt_step);
     report("K10", pass, buf);
 }
 
-void caseK11() {
+void caseK12(const ka::Limits& limits) {
+    kino_rrt_star lib = modelLib(limits);
+    std::mt19937 gen(12);
+    const double reach = std::min(3.0, 1.5 * limits.max_horizontal_velocity);
+    std::uniform_real_distribution<double> side(-reach, reach);
+    double worst = 0.0;
+    int accepted = 0, rejected = 0, different = 0, stopped = 0;
+    for (int i = 0; i < 2000; ++i) {
+        const auto parent = ka::makeRoot(Eigen::Vector4d(0, 0, 2, 0), sampleVelocity(gen, limits.max_horizontal_velocity), 0.0);
+        const Eigen::Vector3d obstacle(side(gen), side(gen), 2.0 + side(gen));
+        auto distance_at = [&obstacle](const Eigen::Vector3d& p, double* distance) {
+            *distance = (p - obstacle).norm();
+            return p.x() < 2.5;
+        };
+        const Eigen::Vector3d asked = sampleAccel(gen, limits.a_max);
+        Eigen::Vector3d accel = asked;
+        const std::vector<Eigen::Vector3d>& positions = lib.edgePositions(parent.get(), limits.max_horizontal_velocity, limits.max_vertical_velocity, accel, 2.0);
+        auto edge = std::make_unique<ka::Traj>();
+        lib.steer_trajectory_linear(parent.get(), limits.max_horizontal_velocity, limits.max_vertical_velocity, accel, edge, 2.0);
+        for (size_t k = 0; k < positions.size(); ++k) {
+            worst = std::max(worst, (positions[k] - edge->TrajectoryPoints[k]->point.head<3>()).norm());
+        }
+        const bool optimistic = i % 2 == 0;
+        const bool is_free = kino_rrt_star::arePositionsCollisionFree(parent.get(), positions, distance_at, 1.0, optimistic);
+        different += positions.size() != edge->TrajectoryPoints.size() || is_free != kino_rrt_star::areStatesCollisionFree(edge.get(), distance_at, 1.0, optimistic);
+        (is_free ? accepted : rejected)++;
+        const auto stops = kino_rrt_star::stopsEdge(parent.get(), distance_at, 1.0, optimistic);
+        const std::vector<Eigen::Vector3d>& reached = lib.edgePositions(parent.get(), limits.max_horizontal_velocity, limits.max_vertical_velocity, asked, 2.0, stops);
+        different += reached.empty() ? is_free : reached.size() != edge->TrajectoryPoints.size() || is_free != kino_rrt_star::arePositionsCollisionFree(parent.get(), reached, distance_at, 1.0, optimistic);
+        stopped += reached.empty();
+    }
+    char buf[240];
+    std::snprintf(buf, sizeof(buf), "edge checked before it is built, 2000 edges: %d accepted, %d rejected, %d of them stopped early, %d decisions differ, largest position difference %g m", accepted, rejected, stopped, different, worst);
+    report("K12", worst == 0.0 && different == 0 && accepted > 100 && rejected > 100 && stopped > 100, buf);
+}
+
+void caseK11(const ka::Limits& limits) {
     kino_rrt_star lib;
     bool refused = false;
     try {
-        lib.setModel("no_such_model");
+        lib.setModel("no_such_model", limits.a_max, limits.max_jerk, limits.max_snap);
     } catch (const std::invalid_argument&) {
         refused = true;
     }
     std::string names;
     bool all_load = true;
     for (const KinoModel& model : KinoModel::all()) {
-        lib.setModel(model.name);
+        lib.setModel(model.name, limits.a_max, limits.max_jerk, limits.max_snap);
         all_load = all_load && lib.model().name == model.name;
         names += " " + model.name;
     }
@@ -505,10 +550,13 @@ int main(int argc, char** argv) {
         caseK6(limits);
         caseK7(limits);
         caseK8();
-        caseK9(limits);
-        caseK10(limits, model.name == judge_as_continuous);
+        for (const ka::Limits& speed : kSpeeds) {
+            caseK9(speed);
+            caseK10(speed, model.name == judge_as_continuous);
+            caseK12(speed);
+        }
     }
-    caseK11();
+    caseK11(limits);
     std::printf("kino_checks: %d cases FAIL over %zu models\n", failed_cases, KinoModel::all().size());
     return failed_cases == 0 ? 0 : 1;
 }

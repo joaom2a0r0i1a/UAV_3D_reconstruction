@@ -34,6 +34,10 @@ bool isEdgeCollisionFree(const voxblox::EsdfServer& server, const Eigen::Vector3
 
 bool isTrajectoryCollisionFree(const voxblox::EsdfServer& server, const kino_rrt_star::Trajectory* trajectory,
                                double uav_radius, bool optimistic_edges);
+bool isEdgeCollisionFree(const voxblox::EsdfServer& server, const kino_rrt_star::Trajectory* parent, const std::vector<Eigen::Vector3d>& positions,
+                         double uav_radius, bool optimistic_edges);
+
+kino_rrt_star::StopFn stopsEdge(const voxblox::EsdfServer& server, const kino_rrt_star::Trajectory* parent, double uav_radius, bool optimistic_edges);
 
 // Distance between a Reference waypoint and a Pose.
 double distance(const std::unique_ptr<mrs_msgs::Reference>& waypoint, const geometry_msgs::Pose& pose);

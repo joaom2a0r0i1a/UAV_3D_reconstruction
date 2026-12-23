@@ -4,7 +4,7 @@
 Usage (in noetic_ws, rosbag needed):
   tracking_metrics.py switches RUN [RUN ...]   the three replan-switch checks per run; exit 1 when one fails
   tracking_metrics.py report RUN [RUN ...]     the baseline report per run (markdown); exit 1 on an empty section
-  tracking_metrics.py path RUN [RUN ...]       path error, flown against planned at each planned time, one PATH line per run
+  tracking_metrics.py path RUN [RUN ...]       path error, flown against planned at each planned time, one PATH line per run and bench speed
   tracking_metrics.py against BASE BEST        exit 0 when BEST halves BASE's position and orientation path error
   tracking_metrics.py selftest [--nearest]     path error on known cases; --nearest forgives lag and fails
 RUN is a run folder, data/<label>/YYYYMMDD_HHMMSS. Checks and sources: docs/system/planner-and-gain.md.
@@ -54,6 +54,8 @@ REPLAN_RE = re.compile(r'Replan planning time ([0-9.]+) ms')
 EDGE_RE = re.compile(r'Edge generation ([0-9.]+) us per state')
 ROOT_RE = re.compile(r'Sent root at planned time ([0-9.]+)')
 ROOT_MATCH_S = 0.5
+SPEED_RE = re.compile(r'\[KinoBench\]: Speed (\w+) start')
+ONE_SPEED = 'all'
 MESH_CONV = 2.0 / 65535.0
 MODEL_RE = re.compile(r'^\s*kino_model:\s*[\'"]?(\w+)', re.M)
 ON_TIME_M = 0.10
@@ -442,20 +444,24 @@ class PlannedRun:
         with open(os.path.join(run, 'rosparams.yaml')) as f:
             model = MODEL_RE.search(f.read())
         self.model = model.group(1) if model else 'none'
-        self.paths = []
+        self.paths = {}
+        speed = ONE_SPEED
         flown = {k: [] for k in ('t', 'pos', 'quat', 'vel', 'acc')}
         with rosbag.Bag(bag_of(run)) as bag:
             t_plan = topic_ending(bag, '/planned_states_out')
             t_state = topic_ending(bag, '/estimation_manager/uav_state')
-            for topic, msg, _ in bag.read_messages(topics=[t for t in (t_plan, t_state) if t]):
-                if topic == t_state:
+            for topic, msg, _ in bag.read_messages(topics=[t for t in (t_plan, t_state, '/rosout') if t]):
+                if topic == '/rosout':
+                    m = SPEED_RE.search(msg.msg)
+                    speed = m.group(1) if m else speed
+                elif topic == t_state:
                     flown['t'].append(msg.header.stamp.to_sec())
                     flown['pos'].append(xyz(msg.pose.position))
                     flown['quat'].append(xyz(msg.pose.orientation) + [msg.pose.orientation.w])
                     flown['vel'].append(xyz(msg.velocity.linear))
                     flown['acc'].append(xyz(msg.acceleration.linear))
                 else:
-                    self.paths.append({'t': np.array([s.to_sec() for s in msg.stamps]),
+                    self.paths.setdefault(speed, []).append({'t': np.array([s.to_sec() for s in msg.stamps]),
                                        'pos': np.array([xyz(p) for p in msg.position]),
                                        'quat': np.array([xyz(q) + [q.w] for q in msg.orientation]),
                                        'vel': np.array([xyz(v) for v in msg.velocity]),
@@ -506,18 +512,25 @@ def path_summary(paths, flown, nearest=False):
     out['speed'] = float(np.mean(np.concatenate([e['speed'] for e in errors])))
     out['on_time'] = 100.0 * float(np.mean(np.concatenate([e['on_time'] for e in errors])))
     out['paths'] = len(errors)
+    out['worst_pos'], out['worst_ori'] = (float(max(np.max(e[k]) for e in errors)) for k in ('pos', 'ori'))
     return out
+
+
+def every_path(run):
+    return [p for paths in run.paths.values() for p in paths]
 
 
 def path_report(runs):
     missing = []
     for run in runs:
-        s = path_summary(run.paths, run.flown)
-        if s is None:
+        summaries = {speed: path_summary(paths, run.flown) for speed, paths in run.paths.items()}
+        if not any(summaries.values()):
             missing.append(run.name)
             continue
-        print('%s: on-time share %.1f %% of planned points within %.2f m and %.2f rad' % (run.name, s['on_time'], ON_TIME_M, ON_TIME_RAD))
-        print('PATH model=%s pos=%.4f ori=%.4f vel=%.4f acc=%.4f speed=%.4f paths=%d' % (run.model, s['pos'], s['ori'], s['vel'], s['acc'], s['speed'], s['paths']))
+        for speed, s in summaries.items():
+            print('%s %s: on-time share %.1f %% of planned points within %.2f m and %.2f rad' % (run.name, speed, s['on_time'], ON_TIME_M, ON_TIME_RAD))
+            print('PATH model=%s limits=%s pos=%.4f ori=%.4f vel=%.4f acc=%.4f speed=%.4f paths=%d worst_pos=%.4f worst_ori=%.4f on_time=%.1f'
+                  % (run.model, speed, s['pos'], s['ori'], s['vel'], s['acc'], s['speed'], s['paths'], s['worst_pos'], s['worst_ori'], s['on_time']))
     if missing:
         print('NOT RUN: no planned states in %s' % ', '.join(missing))
         return 2
@@ -525,13 +538,14 @@ def path_report(runs):
 
 
 def against(base, best):
-    a, b = path_summary(base.paths, base.flown), path_summary(best.paths, best.flown)
+    a, b = path_summary(every_path(base), base.flown), path_summary(every_path(best), best.flown)
     if a is None or b is None:
         print('NOT RUN: no planned states in %s' % (base.name if a is None else best.name))
         return 2
     ratio = {k: b[k] / a[k] for k in ('pos', 'ori', 'vel', 'acc')}
     ok = ratio['pos'] <= HALF and ratio['ori'] <= HALF and ratio['vel'] <= 1.0
     print('%s model=%s against %s model=%s' % (best.name, best.model, base.name, base.model))
+    print('worst deviation %.2f m %.2f rad against %.2f m %.2f rad' % (b['worst_pos'], b['worst_ori'], a['worst_pos'], a['worst_ori']))
     print('%s: ratios position %.3f, orientation %.3f (limit %.2f), velocity %.3f (limit 1), acceleration %.3f; on time %.1f %% against %.1f %%'
           % ('PASS' if ok else 'FAIL', ratio['pos'], ratio['ori'], HALF, ratio['vel'], ratio['acc'], b['on_time'], a['on_time']))
     return 0 if ok else 1

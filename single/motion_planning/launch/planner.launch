@@ -64,9 +64,11 @@
       <!-- Subscribers -->
       <remap from="~uav_state_in" to="estimation_manager/uav_state" />
       <remap from="~control_manager_diag_in" to="control_manager/diagnostics" />
+      <remap from="~tracker_cmd_in" to="control_manager/tracker_cmd" if="$(arg kinodynamic)" />
 
       <!-- Service Clients -->
       <remap from="~trajectory_reference_out" to="control_manager/trajectory_reference" if="$(arg kinodynamic)" />
+      <remap from="~set_constraints_out" to="constraint_manager/set_constraints" if="$(eval arg('planner') == 'kinobench')" />
       <remap from="~best_node_out" to="cache_nodes/best_node" if="$(arg aep_family)" />
 
       <!-- Service Servers -->

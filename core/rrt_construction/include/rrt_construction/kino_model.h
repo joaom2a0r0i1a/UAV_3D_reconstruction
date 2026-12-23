@@ -12,18 +12,24 @@ struct KinoLimits {
     double max_vertical_velocity;
     double max_heading_velocity;
     double max_heading_acceleration;
+    double max_acceleration;
+    double max_jerk;
+    double max_snap;
 };
 
 struct KinoModel {
     using Node = kino_rrt_star::Node;
 
     std::string name;
+    /// Velocity over the limit, in seconds of full acceleration.
     double velocity_overshoot;
-    double max_jerk;
+    /// Acceleration carried through joins and roots, within the jerk and snap limits.
     bool continuous_acceleration;
+    /// The sent reference is shifted by KinoMirror until the UAV flies the planned one.
+    bool mirrored;
 
-    void (*translate)(Node& state, Eigen::Vector3d& accel, const KinoLimits& limits);
-    void (*rotate)(Node& state, double target_heading, const KinoLimits& limits);
+    void (*translate)(Node& state, Eigen::Vector3d& accel, const KinoLimits& limits, const Eigen::Vector3d& start_velocity);
+    void (*rotate)(Node& state, double target_heading, const KinoLimits& limits, double time_left);
 
     static const std::vector<KinoModel>& all();
 

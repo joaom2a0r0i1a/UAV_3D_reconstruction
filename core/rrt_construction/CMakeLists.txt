@@ -47,6 +47,7 @@ include_directories(
 # RRT / KD-tree library
 add_library(tree_construction
   src/kd_tree.cpp
+  src/kino_mirror.cpp
   src/kino_model.cpp
   src/kino_rrt_star_kd.cpp
   src/rrt_star_kd.cpp

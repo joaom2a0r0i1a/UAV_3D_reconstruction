@@ -20,6 +20,8 @@ struct Limits {
     double a_max = 1.0;
     double heading_vel = 2.0;
     double heading_accel = 2.0;
+    double max_jerk = 20.0;
+    double max_snap = 20.0;
 };
 
 using DistanceFn = kino_rrt_star::DistanceFn;
