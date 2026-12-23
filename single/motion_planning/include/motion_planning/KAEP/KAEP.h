@@ -190,9 +190,7 @@ class KAEP {
     std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> best_branch;
     kino_rrt_star::Trajectory* next_best_trajectory = nullptr;
     kino_rrt_star::Trajectory* previous_best_global_trajectory = nullptr;
-    Eigen::Vector4d next_start;
-    Eigen::Vector3d next_start_velocity_ = Eigen::Vector3d::Zero();
-    double next_start_heading_rate_ = 0.0;
+    kino_rrt_star::Node next_start{Eigen::Vector4d::Zero(), Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()};
     kino_reference::Timeline timeline_;
     bool goto_active_ = false;
 

@@ -10,6 +10,9 @@ uav_parameters:
   max_heading_vel: 2.0    # [rad/s]
   max_heading_accel: 2.0  # [rad/s^2]
 
+path:
+  kino_model: "basic" # "basic" | "smooth"
+
 bench:
   seed: 1
   replay_file: "" # empty: the edge script

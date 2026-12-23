@@ -26,6 +26,7 @@ EVENTS = [
     ("global", re.compile(r"^Start Expanding Global")),
     ("local", re.compile(r"^Start Expanding Local")),
     ("dropped", re.compile(r"^Plan finished")),
+    ("root_at_reference_end", re.compile(r"^(?:.*; )?Global tree root moved along the sent reference from \S+ s to -")),
     ("root_moved", re.compile(r"^(?:.*; )?Global tree root moved")),
     ("sent", re.compile(r"^Sent root")),
     ("global_backtrack", re.compile(r"^Global Backtracking \(")),

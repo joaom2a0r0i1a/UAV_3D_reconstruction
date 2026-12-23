@@ -61,6 +61,9 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     param_loader.loadParam("path/global_lambda2", global_lambda2);
     param_loader.loadParam("path/max_acceleration_iterations", max_accel_iterations);
     param_loader.loadParam("path/edge_duration", edge_duration_, kino_rrt_star::kDefaultEdgeDuration);
+    std::string kino_model;
+    param_loader.loadParam("path/kino_model", kino_model);
+    KinoRRTStar.setModel(kino_model);
     param_loader.loadParam("path/optimistic_iterations", optimistic_iterations_, 5);
     param_loader.loadParam("path/recovery_enabled", recovery_enabled_, true);
     param_loader.loadParam("path/recovery_boxed_deadline", recovery_boxed_deadline_, 4.0);
@@ -206,7 +209,7 @@ void KAEP::planStep() {
         localPlanner();
         if (restart_from_rest_) {
             restart_from_rest_ = false;
-            next_start = timeline_.holdEnd().point;
+            next_start = timeline_.holdEnd();
             localPlanner();
         }
     }
@@ -241,18 +244,15 @@ void KAEP::planStep() {
         const double now = ros::Time::now().toSec();
         const double to_root = timeline_.timeToRoot(now);
         if (std::isfinite(to_root) && to_root < kino_reference::kReplanLeadSec && !timeline_.holdingEnd()) {
-            const kino_rrt_star::Node root = timeline_.advanceRoot(now, kino_reference::kReplanLeadSec);
+            next_start = timeline_.advanceRoot(now, kino_reference::kReplanLeadSec);
             ROS_INFO("[KAEP]: Global tree root moved along the sent reference from %.2f s to %.2f s ahead", to_root, timeline_.timeToRoot(now));
-            next_start = root.point;
-            next_start_velocity_ = root.velocity;
-            next_start_heading_rate_ = root.heading_rate;
         }
         KinoRRTStar.clearKDTree();
         clearMarkers();
         globalPlanner(GlobalFrontiers, best_global_trajectory);
         if (restart_from_rest_) {
             restart_from_rest_ = false;
-            next_start = timeline_.holdEnd().point;
+            next_start = timeline_.holdEnd();
             KinoRRTStar.clearKDTree();
             clearMarkers();
             globalPlanner(GlobalFrontiers, best_global_trajectory);
@@ -274,11 +274,11 @@ void KAEP::localPlanner() {
     if (current_waypoint_) {
         std::unique_ptr<kino_rrt_star::Node> root_node;
         if (!reset_velocity) {
-            root_node = std::make_unique<kino_rrt_star::Node>(next_start, next_start_velocity_, Eigen::Vector3d::Zero(), next_start_heading_rate_);
+            root_node = std::make_unique<kino_rrt_star::Node>(next_start);
         } else {
-            root_node = std::make_unique<kino_rrt_star::Node>(next_start, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
+            root_node = std::make_unique<kino_rrt_star::Node>(next_start.point, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
         }
-        Root = std::make_unique<kino_rrt_star::Trajectory>(std::move(root_node));
+        Root= std::make_unique<kino_rrt_star::Trajectory>(std::move(root_node));
     } else if (best_branch.size() > 1) {
         std::unique_ptr<kino_rrt_star::Node> root_node;
         if (!reset_velocity) {
@@ -517,9 +517,9 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
     if (current_waypoint_) {
         std::unique_ptr<kino_rrt_star::Node> global_root_node;
         if (!reset_velocity) {
-            global_root_node = std::make_unique<kino_rrt_star::Node>(next_start, next_start_velocity_, Eigen::Vector3d::Zero(), next_start_heading_rate_);
+            global_root_node = std::make_unique<kino_rrt_star::Node>(next_start);
         } else {
-            global_root_node = std::make_unique<kino_rrt_star::Node>(next_start, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
+            global_root_node = std::make_unique<kino_rrt_star::Node>(next_start.point, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
         }
         global_root = std::make_unique<kino_rrt_star::Trajectory>(std::move(global_root_node));
     } else {
@@ -948,7 +948,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 current_waypoint_->position.y = retreat_point[1];
                 current_waypoint_->position.z = retreat_point[2];
                 current_waypoint_->heading = retreat_point[3];
-                next_start = retreat_point;
+                next_start.point = retreat_point;
 
                 mrs_msgs::ReferenceStamped retreat_reference;
                 retreat_reference.header.frame_id = ns + "/" + frame_id;
@@ -969,11 +969,8 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
             const double to_root = timeline_.timeToRoot(plan_done);
             if (std::isfinite(to_root) && to_root <= 0.0 && !timeline_.holdingEnd()) {
                 best_branch.clear();
-                const kino_rrt_star::Node root = timeline_.advanceRoot(plan_done, kino_reference::kReplanLeadSec);
+                next_start = timeline_.advanceRoot(plan_done, kino_reference::kReplanLeadSec);
                 ROS_WARN("[KAEP]: Plan finished %.2f s before its root; root moved along the sent reference to %.2f s ahead", to_root, timeline_.timeToRoot(plan_done));
-                next_start = root.point;
-                next_start_velocity_ = root.velocity;
-                next_start_heading_rate_ = root.heading_rate;
                 break;
             }
 
@@ -982,10 +979,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
             current_waypoint_->position.z = next_best_trajectory->TrajectoryPoints.back()->point[2];
             current_waypoint_->heading = next_best_trajectory->TrajectoryPoints.back()->point[3];
 
-            next_start[0] = current_waypoint_->position.x;
-            next_start[1] = current_waypoint_->position.y;
-            next_start[2] = current_waypoint_->position.z;
-            next_start[3] = current_waypoint_->heading;
+            next_start = *next_best_trajectory->TrajectoryPoints.back();
 
             visualize_frustum(next_best_trajectory->TrajectoryPoints.back().get());
             visualize_unknown_voxels(next_best_trajectory->TrajectoryPoints.back().get());
@@ -994,7 +988,6 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
             std::vector<kino_rrt_star::Node> committed;
             std::vector<Eigen::Vector4d> segment_ends;
             kino_rrt_star::Trajectory* const target_trajectory = next_best_trajectory;
-            const kino_rrt_star::Node branch_end = *next_best_trajectory->TrajectoryPoints.back();
 
             while (next_best_trajectory && next_best_trajectory->parent) {
                 segment_ends.push_back(next_best_trajectory->TrajectoryPoints.back()->point);
@@ -1054,8 +1047,6 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
             timeline_.sent(timed_reference, control_manager_diag.tracker_status, ros::Time::now());
             goto_global_planning = false;
             kino_reference::logSend(timed_reference, branch.size(), tail_states, "KAEP");
-            next_start_velocity_ = branch_end.velocity;
-            next_start_heading_rate_ = branch_end.heading_rate;
 
             changeState(STATE_MOVING);
             break;

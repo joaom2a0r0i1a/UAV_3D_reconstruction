@@ -114,8 +114,10 @@ mrs_msgs::MpcPredictionFullState makePlannedStates(const Send& send, const std::
         planned.orientation.push_back(orientation);
         planned.velocity.push_back(toMessage<geometry_msgs::Vector3>(node.velocity));
         planned.acceleration.push_back(toMessage<geometry_msgs::Vector3>(node.acceleration));
+        planned.jerk.push_back(toMessage<geometry_msgs::Vector3>(node.jerk));
         planned.heading.push_back(node.point[3]);
         planned.heading_rate.push_back(node.heading_rate);
+        planned.heading_acceleration.push_back(node.heading_acceleration);
     }
     return planned;
 }

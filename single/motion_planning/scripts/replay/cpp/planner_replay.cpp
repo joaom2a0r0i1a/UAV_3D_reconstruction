@@ -149,7 +149,9 @@ State readState(std::istream& in) {
             edge->parent = state.best_branch.empty() ? nullptr : state.best_branch.back().get();
             state.best_branch.push_back(std::move(edge));
         } else if (key == "node" && !state.best_branch.empty()) {
-            state.best_branch.back()->TrajectoryPoints.push_back(std::make_unique<kino_rrt_star::Node>(readNode(ls)));
+            kino_rrt_star::Trajectory& edge = *state.best_branch.back();
+            edge.TrajectoryPoints.push_back(std::make_unique<kino_rrt_star::Node>(readNode(ls)));
+            edge.target_accel = edge.TrajectoryPoints.front()->acceleration;
         } else if (key == "timeline") {
             kino_reference::TimelineState& t = state.timeline;
             ls >> t.sent.t0 >> t.sent.dt >> t.root_index >> t.holding_end >> t.sent_length >> t.sent_index >> t.sent_at;

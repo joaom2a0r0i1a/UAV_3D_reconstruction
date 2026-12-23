@@ -29,6 +29,9 @@ KinoBench::KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
     param_loader.loadParam("uav_parameters/max_accel", max_accel_);
     param_loader.loadParam("uav_parameters/max_heading_vel", max_heading_velocity_);
     param_loader.loadParam("uav_parameters/max_heading_accel", max_heading_accel_);
+    std::string kino_model;
+    param_loader.loadParam("path/kino_model", kino_model);
+    lib_.setModel(kino_model);
     param_loader.loadParam("bench/replan_time_left", replan_time_left_);
     param_loader.loadParam("bench/start/x", start_x_);
     param_loader.loadParam("bench/start/y", start_y_);
@@ -268,11 +271,9 @@ void KinoBench::planStep() {
         ROS_INFO("[KinoBench]: Set %s start (%zu edges)", command.set.c_str(), in_set);
     }
 
-    const Eigen::Vector4d root_point = last_end_ ? last_end_->point : pose_;
+    const kino_rrt_star::Node at_rest(last_end_ ? last_end_->point : pose_, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
     const bool from_rest = !last_end_ || holding_;
-    const Eigen::Vector3d root_velocity = from_rest ? Eigen::Vector3d::Zero() : last_end_->velocity;
-    const double root_heading_rate = from_rest ? 0.0 : last_end_->heading_rate;
-    auto root = std::make_unique<kino_rrt_star::Trajectory>(std::make_unique<kino_rrt_star::Node>(root_point, root_velocity, Eigen::Vector3d::Zero(), root_heading_rate));
+    auto root = std::make_unique<kino_rrt_star::Trajectory>(std::make_unique<kino_rrt_star::Node>(from_rest ? at_rest : *last_end_));
     const ros::WallTime plan_t0 = ros::WallTime::now();
     lib_.resetEdgeStats();
     std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> edges;

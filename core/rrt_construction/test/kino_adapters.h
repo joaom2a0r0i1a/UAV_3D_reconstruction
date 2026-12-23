@@ -1,6 +1,7 @@
 #ifndef KINO_ADAPTERS_H
 #define KINO_ADAPTERS_H
 
+#include <rrt_construction/kino_model.h>
 #include <rrt_construction/kino_rrt_star_kd.h>
 
 #include <cmath>

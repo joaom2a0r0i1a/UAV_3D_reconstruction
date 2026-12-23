@@ -6,10 +6,13 @@
 #include <functional>
 #include <random>
 #include <algorithm>
+#include <string>
 #include <vector>
 #include <memory>
 
 #include <rrt_construction/libs/nanoflann.hpp>
+
+struct KinoModel;
 
 class kino_rrt_star {
   public:
@@ -22,6 +25,8 @@ class kino_rrt_star {
         Eigen::Vector3d velocity;
         Eigen::Vector3d acceleration;
         double heading_rate;
+        Eigen::Vector3d jerk = Eigen::Vector3d::Zero();
+        double heading_acceleration = 0.0;
         Node(const Eigen::Vector4d& p, const Eigen::Vector3d& v, const Eigen::Vector3d& a, double heading_rate = 0.0);
     };
 
@@ -37,6 +42,7 @@ class kino_rrt_star {
         double cost2;
 
         double target_heading = 0.0;
+        Eigen::Vector3d target_accel = Eigen::Vector3d::Zero();
 
         Trajectory();
         Trajectory(std::unique_ptr<Node> Node);
@@ -111,6 +117,9 @@ class kino_rrt_star {
 
     kino_rrt_star();
 
+    void setModel(const std::string& name);
+    const KinoModel& model() const { return *model_; }
+
     Trajectory* addKDTreeTrajectory(std::unique_ptr<Trajectory> newTrajectory);
 
     void clearKDTree();
@@ -170,6 +179,7 @@ class kino_rrt_star {
 
     std::unique_ptr<Tree> kdtree_;
     KDTree_data tree_data_;
+    const KinoModel* model_;
     double edge_time_us_ = 0.0;
     long edge_states_ = 0;
 };
