@@ -409,15 +409,7 @@ static void run_refcheck(float vs) {
     printf("          (expect ~1e-5 atomic-order floor; large => reference/fold bug)\n");
 }
 
-static void run_batchcheck() {
-    ros::NodeHandle nh("~");
-    GainEvaluator ev(nh);
-    const int   dim = 60;
-    const float vs  = 0.2f;
-    voxblox::Layer<voxblox::TsdfVoxel> layer(vs, 16u);
-    ev.setTsdfLayer(&layer);
-    Eigen::Vector3d origin(-6.0, -6.0, -1.0);
-    Eigen::Vector3i dims(dim, dim, dim);
+static std::vector<uint8_t> hashed_map(int dim) {
     std::vector<uint8_t> flat((size_t)dim * dim * dim, kUnknown);
     for (int z = 0; z < dim; ++z) {
         for (int y = 0; y < dim; ++y) {
@@ -432,6 +424,73 @@ static void run_batchcheck() {
             }
         }
     }
+    return flat;
+}
+
+constexpr double kGpuAtomicOrderFloor = 1e-5;
+
+static int run_trajcheck(bool shift) {
+    ros::NodeHandle nh("~");
+    GainEvaluator ev(nh);
+    const int   dim = 60;
+    const float vs  = 0.2f;
+    const int   poses = 64;
+    voxblox::Layer<voxblox::TsdfVoxel> layer(vs, 16u);
+    ev.setTsdfLayer(&layer);
+    const std::vector<uint8_t> flat = hashed_map(dim);
+    ev.cacheMapOnGPU(flat, Eigen::Vector3d(-6.0, -6.0, -1.0), Eigen::Vector3i(dim, dim, dim));
+
+    bool pass = true;
+    for (const char* compute : {"gpu", "cpu"}) {
+        for (bool optimize_yaw : {true, false}) {
+            const GainEvaluator::GainConfig cfg{false, optimize_yaw, GainEvaluator::evalComputeFromString(compute), false, false};
+            std::vector<std::unique_ptr<rrt_star::Node>> nodes;
+            std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> trajectories;
+            std::vector<rrt_star::Node*> node_ptrs;
+            std::vector<kino_rrt_star::Trajectory*> trajectory_ptrs;
+            for (int p = 0; p < poses; ++p) {
+                Eigen::Vector4d pose(-4.0 + std::fmod(p * 1.3, 8.0), -4.0 + std::fmod(p * 0.9, 8.0), std::fmod(p * 0.5, 4.0), -M_PI + std::fmod(p * 0.6, 2.0 * M_PI));
+                nodes.push_back(std::make_unique<rrt_star::Node>(pose));
+                pose[0] += shift ? vs : 0.0;
+                trajectories.push_back(std::make_unique<kino_rrt_star::Trajectory>(std::make_unique<kino_rrt_star::Node>(pose, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero())));
+                node_ptrs.push_back(nodes.back().get());
+                trajectory_ptrs.push_back(trajectories.back().get());
+            }
+            float marg_ms = 0.0f, node_ms = 0.0f, trajectory_ms = 0.0f;
+            ev.evaluateGains(node_ptrs, flat, cfg, marg_ms, node_ms);
+            ev.evaluateGains(trajectory_ptrs, flat, cfg, trajectory_ms);
+            std::vector<double> node_gains;
+            for (const rrt_star::Node* node : node_ptrs) {
+                node_gains.push_back(node->gain);
+            }
+            ev.evaluateGains(node_ptrs, flat, cfg, marg_ms, node_ms);
+            double max_gain = 0.0, max_yaw = 0.0, sum_gain = 0.0, max_repeat = 0.0;
+            for (int p = 0; p < poses; ++p) {
+                max_gain = std::max(max_gain, std::fabs(trajectories[p]->gain - node_gains[p]));
+                max_repeat = std::max(max_repeat, std::fabs(nodes[p]->gain - node_gains[p]));
+                max_yaw = std::max(max_yaw, optimize_yaw ? std::fabs(trajectories[p]->target_heading - nodes[p]->point[3]) : 0.0);
+                sum_gain += nodes[p]->gain;
+            }
+            const double limit = cfg.eval_compute == GainEvaluator::EvalCompute::kGpu ? kGpuAtomicOrderFloor : 0.0;
+            const bool same = max_gain <= limit && max_yaw == 0.0 && sum_gain > 0.0;
+            pass = pass && same;
+            printf("trajcheck %s %s yaw: %d poses, node gain sum %.3f, max|dgain|=%.3e (limit %.0e) max|dyaw|=%.3e, node overload repeated max|dgain|=%.3e %s\n", compute, optimize_yaw ? "best" : "fixed", poses, sum_gain, max_gain, limit, max_yaw, max_repeat, same ? "PASS" : "FAIL");
+        }
+    }
+    printf("trajcheck: %s\n", pass ? "PASS" : "FAIL");
+    return pass ? 0 : 1;
+}
+
+static void run_batchcheck() {
+    ros::NodeHandle nh("~");
+    GainEvaluator ev(nh);
+    const int   dim = 60;
+    const float vs  = 0.2f;
+    voxblox::Layer<voxblox::TsdfVoxel> layer(vs, 16u);
+    ev.setTsdfLayer(&layer);
+    Eigen::Vector3d origin(-6.0, -6.0, -1.0);
+    Eigen::Vector3i dims(dim, dim, dim);
+    const std::vector<uint8_t> flat = hashed_map(dim);
     ev.cacheMapOnGPU(flat, origin, dims);
 
     std::vector<std::unique_ptr<rrt_star::Node>> storage;
@@ -922,6 +981,10 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (argc >= 2 && strcmp(argv[1], "--trajcheck") == 0) {
+        return run_trajcheck(argc > 2 && strcmp(argv[2], "--shift") == 0);
+    }
+
     if (argc >= 2 && strcmp(argv[1], "--baselines") == 0) {
         return run_baselines(argc, argv);
     }
@@ -952,7 +1015,7 @@ int main(int argc, char** argv) {
     }
 
     if (argc >= 2 && strncmp(argv[1], "--", 2) == 0) {
-        fprintf(stderr, "usage: gpu_tester [nc [max_depth [grid]]] | --verify [N] | --cpucheck [N] | --refcheck [voxel] | --batchcheck | --baselines <tree> <voxel> [...]\n");
+        fprintf(stderr, "usage: gpu_tester [nc [max_depth [grid]]] | --verify [N] | --cpucheck [N] | --refcheck [voxel] | --batchcheck | --trajcheck [--shift] | --baselines <tree> <voxel> [...]\n");
         return 2;
     }
 

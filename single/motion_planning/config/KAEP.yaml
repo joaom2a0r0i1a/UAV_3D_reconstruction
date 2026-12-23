@@ -29,6 +29,9 @@ global_planning:
   global_max_acceleration_iterations: 2
   img_enabled: true # g_zero halving to 0.5 on | off
 
+evaluation:
+  compute: "gpu" # "gpu" | "cpu"
+
 camera:
   frame_id: "rgbd_front_pitched/aligned_depth_to_color"
   h_fov: 1.51844    # [rad]

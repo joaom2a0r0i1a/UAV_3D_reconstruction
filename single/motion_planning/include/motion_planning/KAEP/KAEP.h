@@ -55,7 +55,7 @@ class KAEP {
     double getMapDistance(const Eigen::Vector3d& position) const;
     bool isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const;
     void publishStatus(const std::string& mode);
-    void scoreReachedHeading(kino_rrt_star::Trajectory* trajectory, double target_heading);
+    void evaluateGains(const std::vector<kino_rrt_star::Trajectory*>& trajectories);
     void GetTransformation();
 
     void planStep();
@@ -63,7 +63,7 @@ class KAEP {
     void globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, kino_rrt_star::Trajectory*& best_global_trajectory);
 
     void getGlobalFrontiers(std::vector<Eigen::Vector3d>& GlobalFrontiers);
-    bool getGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, kino_rrt_star::Trajectory* trajectory);
+    bool nearGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, const kino_rrt_star::Trajectory* trajectory);
     void getBestGlobalTrajectory(const std::vector<kino_rrt_star::Trajectory*>& global_goals, kino_rrt_star::Trajectory*& best_global_trajectory);
 
     void cacheNode(kino_rrt_star::Trajectory* trajectory);
@@ -154,6 +154,12 @@ class KAEP {
     // Timer Parameters
     double timer_main_rate;
 
+    // Gain Evaluation
+    GainEvaluator::EvalCompute eval_compute;
+    Eigen::Vector3d map_origin_;
+    Eigen::Vector3i map_dim_;
+    std::vector<uint8_t> flat_map_;
+
     // Camera Parameters
     double horizontal_fov;
     double vertical_fov;
@@ -184,7 +190,6 @@ class KAEP {
     std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> best_branch;
     kino_rrt_star::Trajectory* next_best_trajectory = nullptr;
     kino_rrt_star::Trajectory* previous_best_global_trajectory = nullptr;
-    Eigen::Vector4d trajectory_point;
     Eigen::Vector4d next_start;
     Eigen::Vector3d next_start_velocity_ = Eigen::Vector3d::Zero();
     double next_start_heading_rate_ = 0.0;

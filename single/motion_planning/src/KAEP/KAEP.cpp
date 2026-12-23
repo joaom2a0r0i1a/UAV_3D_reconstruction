@@ -41,6 +41,11 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     param_loader.loadParam("global_planning/global_max_acceleration_iterations", global_max_accel_iterations);
     param_loader.loadParam("global_planning/img_enabled", img_enabled_, true);
 
+    // Gain Evaluation
+    std::string eval_compute_name;
+    param_loader.loadParam("evaluation/compute", eval_compute_name, std::string("gpu"));
+    eval_compute = GainEvaluator::evalComputeFromString(eval_compute_name);
+
     // Camera
     param_loader.loadParam("camera/h_fov", horizontal_fov);
     param_loader.loadParam("camera/width", resolution_x);
@@ -158,10 +163,22 @@ void KAEP::publishStatus(const std::string& mode) {
     planner_helpers::publishStatus(pub_status, "KAEP", plan_scope_, mode, current_waypoint_.get());
 }
 
-void KAEP::scoreReachedHeading(kino_rrt_star::Trajectory* trajectory, double target_heading) {
-    if (!kino_rrt_star::headingReached(trajectory, target_heading)) {
-        trajectory->gain = segment_evaluator.computeFixedGainRaycasting(trajectory->TrajectoryPoints.back()->point);
+void KAEP::evaluateGains(const std::vector<kino_rrt_star::Trajectory*>& trajectories) {
+    GainEvaluator::GainConfig cfg{};
+    cfg.eval_compute = eval_compute;
+    cfg.optimize_yaw = true;
+    float abs_ms = 0.0f;
+    segment_evaluator.evaluateGains(trajectories, flat_map_, cfg, abs_ms);
+
+    std::vector<kino_rrt_star::Trajectory*> unreached;
+    for (kino_rrt_star::Trajectory* trajectory : trajectories) {
+        KinoRRTStar.steer_trajectory_angular(trajectory->parent, trajectory->target_heading, max_heading_velocity, max_heading_accel, trajectory);
+        if (!kino_rrt_star::headingReached(trajectory, trajectory->target_heading)) {
+            unreached.push_back(trajectory);
+        }
     }
+    cfg.optimize_yaw = false;
+    segment_evaluator.evaluateGains(unreached, flat_map_, cfg, abs_ms);
 }
 
 void KAEP::GetTransformation() {
@@ -295,6 +312,29 @@ void KAEP::localPlanner() {
     int expanded_num_nodes = 0;
     ros::WallTime plan_start_ = ros::WallTime::now();
     const bool moving_root = !reset_velocity && root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
+
+    flat_map_ = segment_evaluator.flattenMap(map_origin_, map_dim_);
+    segment_evaluator.cacheMapOnGPU(flat_map_, map_origin_, map_dim_);
+
+    std::vector<kino_rrt_star::Trajectory*> pending;
+    auto scorePending = [&](bool cache_nodes) {
+        evaluateGains(pending);
+        for (kino_rrt_star::Trajectory* trajectory : pending) {
+            segment_evaluator.computeCostTwo(trajectory);
+            segment_evaluator.computeScore(trajectory, lambda, lambda2);
+            if (trajectory->score > best_score_) {
+                best_score_ = trajectory->score;
+                best_trajectory = trajectory;
+            }
+            ROS_INFO("[KAEP]: %s: %f", cache_nodes ? "Best Score" : "Best Score BB", trajectory->score);
+            if (cache_nodes && trajectory->gain >= 0.5) {
+                cacheNode(trajectory);
+            }
+            visualize_trajectory(trajectory, ns);
+        }
+        pending.clear();
+    };
+
     while (j < N_max || best_score_ <= g_zero) {
         uav_state_queue_.callAvailable(ros::WallDuration(0.0));
         const bool no_edge = j == 1 && timeline_.timeToRoot(ros::Time::now().toSec()) <= 0.0;
@@ -347,33 +387,11 @@ void KAEP::localPlanner() {
                 continue;
             }
             visualize_node(new_trajectory_best->TrajectoryPoints.back()->point, node_size, ns);
-
-            trajectory_point = new_trajectory_best->TrajectoryPoints.back()->point;
-            std::pair<double, double> result_best = segment_evaluator.computeGainRaycasting(trajectory_point, true);
-            new_trajectory_best->gain = result_best.first;
-
-            if (result_best.second > M_PI) {
-                result_best.second -= 2 * M_PI;
-            }
-
-            KinoRRTStar.steer_trajectory_angular(nearest_trajectory_best, result_best.second, max_heading_velocity, max_heading_accel, new_trajectory_best);
-            scoreReachedHeading(new_trajectory_best, result_best.second);
-
-            segment_evaluator.computeCostTwo(new_trajectory_best);
-            segment_evaluator.computeScore(new_trajectory_best, lambda, lambda2);
-
-            if (new_trajectory_best->score > best_score_) {
-                best_score_ = new_trajectory_best->score;
-                best_trajectory = new_trajectory_best;
-            }
-
-            ROS_INFO("[KAEP]: Best Score BB: %f", new_trajectory_best->score);
-
-            kino_rrt_star::Trajectory* added_bb = KinoRRTStar.addKDTreeTrajectory(std::move(new_trajectory_best_owned));
-            visualize_trajectory(added_bb, ns);
+            pending.push_back(KinoRRTStar.addKDTreeTrajectory(std::move(new_trajectory_best_owned)));
 
             ++j;
         }
+        scorePending(false);
 
         if (j >= N_max && best_score_ > g_zero) {
             break;
@@ -413,35 +431,7 @@ void KAEP::localPlanner() {
 
             visualize_node(new_trajectory->TrajectoryPoints.back()->point, node_size, ns);
             ++accel_iteration;
-
-            trajectory_point = new_trajectory->TrajectoryPoints.back()->point;
-            std::pair<double, double> result = segment_evaluator.computeGainRaycasting(trajectory_point, true);
-            new_trajectory->gain = result.first;
-
-            // Convert from [0, 2*PI[ to [-PI, PI[
-            if (result.second > M_PI) {
-                result.second -= 2 * M_PI;
-            }
-
-            KinoRRTStar.steer_trajectory_angular(nearest_trajectory, result.second, max_heading_velocity, max_heading_accel, new_trajectory.get());
-            scoreReachedHeading(new_trajectory.get(), result.second);
-
-            segment_evaluator.computeCostTwo(new_trajectory.get());
-            segment_evaluator.computeScore(new_trajectory.get(), lambda, lambda2);
-
-            if (new_trajectory->score > best_score_) {
-                best_score_ = new_trajectory->score;
-                best_trajectory = new_trajectory.get();
-            }
-
-            ROS_INFO("[KAEP]: Best Score: %f", new_trajectory->score);
-
-            if (new_trajectory->gain >= 0.5) {
-                cacheNode(new_trajectory.get());
-            }
-
-            kino_rrt_star::Trajectory* added_traj = KinoRRTStar.addKDTreeTrajectory(std::move(new_trajectory));
-            visualize_trajectory(added_traj, ns);
+            pending.push_back(KinoRRTStar.addKDTreeTrajectory(std::move(new_trajectory)));
         }
 
         if (accel_iteration == 0) {
@@ -461,6 +451,9 @@ void KAEP::localPlanner() {
         }
 
         ++j;
+        if (j >= N_max) {
+            scorePending(true);
+        }
     }
 
     ROS_INFO("[KAEP]: Final Best Score: %f", best_score_);
@@ -498,6 +491,22 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
 
     ROS_INFO("[KAEP]: Start Expanding Global");
 
+    flat_map_ = segment_evaluator.flattenMap(map_origin_, map_dim_);
+    segment_evaluator.cacheMapOnGPU(flat_map_, map_origin_, map_dim_);
+
+    std::vector<kino_rrt_star::Trajectory*> all_global_goals;
+    std::vector<kino_rrt_star::Trajectory*> goal_candidates;
+    auto scoreGoalCandidates = [&]() {
+        evaluateGains(goal_candidates);
+        for (kino_rrt_star::Trajectory* candidate : goal_candidates) {
+            if (candidate->gain >= 0.1) {
+                segment_evaluator.computeSingleScore(candidate, global_lambda, global_lambda2);
+                all_global_goals.push_back(candidate);
+            }
+        }
+        goal_candidates.clear();
+    };
+
     std::unique_ptr<kino_rrt_star::Trajectory> global_root;
 
     if (current_waypoint_) {
@@ -519,8 +528,6 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
     }
 
     kino_rrt_star::Trajectory* global_root_ptr = KinoRRTStar.addKDTreeTrajectory(std::move(global_root));
-
-    std::vector<kino_rrt_star::Trajectory*> all_global_goals;
 
     collision_id_counter_ = 0;
     int m = 0;
@@ -605,10 +612,8 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
             kino_rrt_star::Trajectory* added_global = KinoRRTStar.addKDTreeTrajectory(std::move(global_new_trajectory));
             visualize_trajectory(added_global, ns);
 
-            bool goal_reached = getGlobalGoal(GlobalFrontiers, added_global);
-            if (goal_reached) {
-                segment_evaluator.computeSingleScore(added_global, global_lambda, global_lambda2);
-                all_global_goals.push_back(added_global);
+            if (nearGlobalGoal(GlobalFrontiers, added_global)) {
+                goal_candidates.push_back(added_global);
             }
         }
 
@@ -617,6 +622,9 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
         }
 
         ++m;
+        if (m >= N_min_nodes) {
+            scoreGoalCandidates();
+        }
     }
 
     ROS_INFO("[KAEP]: Global Planner Ends");
@@ -643,7 +651,7 @@ void KAEP::getGlobalFrontiers(std::vector<Eigen::Vector3d>& GlobalFrontiers) {
     }
 }
 
-bool KAEP::getGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, kino_rrt_star::Trajectory* trajectory) {
+bool KAEP::nearGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, const kino_rrt_star::Trajectory* trajectory) {
     // Initialize KD Tree
     goals_tree.clearKDTreePoints();
     if (GlobalFrontiers.empty()) {
@@ -661,29 +669,9 @@ bool KAEP::getGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
         return false;
     }
 
-    if ((nearest_goal - trajectory->TrajectoryPoints.back()->point.head(3)).norm() < tolerance) {
-        Eigen::Vector4d trajectory_point_global = trajectory->TrajectoryPoints.back()->point;
-        std::pair<double, double> result = segment_evaluator.computeGainRaycasting(trajectory_point_global, true);
-        trajectory->gain = result.first;
-
-        // Convert from [0, 2*PI[ to [-PI, PI[
-        if (result.second > M_PI) {
-            result.second -= 2 * M_PI;
-        }
-
-        KinoRRTStar.steer_trajectory_angular(trajectory->parent, result.second, max_heading_velocity, max_heading_accel, trajectory);
-        scoreReachedHeading(trajectory, result.second);
-
-        if (trajectory->gain < 0.1) {
-            return false;
-        }
-
-        goals_tree.clearKDTreePoints();
-        return true;
-    }
-
+    const bool near = (nearest_goal - trajectory->TrajectoryPoints.back()->point.head(3)).norm() < tolerance;
     goals_tree.clearKDTreePoints();
-    return false;
+    return near;
 }
 
 void KAEP::getBestGlobalTrajectory(const std::vector<kino_rrt_star::Trajectory*>& global_goals, kino_rrt_star::Trajectory*& best_global_trajectory) {

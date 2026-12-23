@@ -133,6 +133,10 @@ class GainEvaluator {
     void evaluateGains(const std::vector<rrt_star::Node*>& nodes, const std::vector<uint8_t>& flat_map,
                        const GainConfig& cfg, float& marg_kernel_ms, float& abs_kernel_ms);
 
+    /// Absolute gain at each trajectory's end state: fills gain and, with optimize_yaw, target_heading.
+    void evaluateGains(const std::vector<kino_rrt_star::Trajectory*>& trajectories, const std::vector<uint8_t>& flat_map,
+                       const GainConfig& cfg, float& abs_kernel_ms);
+
     std::pair<double, double> checkMarginalBatchedAgainstReference(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool marginal_split, long& yaw_flips);
 
     void computeCost(rrt_star::Node* new_node);

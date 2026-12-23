@@ -406,6 +406,34 @@ void GainEvaluator::evaluateGains(const std::vector<rrt_star::Node*>& nodes, con
     }
 }
 
+void GainEvaluator::evaluateGains(const std::vector<kino_rrt_star::Trajectory*>& trajectories, const std::vector<uint8_t>& flat_map,
+                                  const GainConfig& cfg, float& abs_kernel_ms) {
+    std::vector<std::pair<double, double>> results;
+    if (cfg.eval_compute == EvalCompute::kGpu) {
+        std::vector<double> x, y, z;
+        std::vector<float> fixed_yaws;
+        for (const kino_rrt_star::Trajectory* trajectory : trajectories) {
+            const Eigen::Vector4d& end = trajectory->TrajectoryPoints.back()->point;
+            x.push_back(end.x());
+            y.push_back(end.y());
+            z.push_back(end.z());
+            fixed_yaws.push_back((float)end[3]);
+        }
+        results = computeGainBatchGPU(x, y, z, cfg.optimize_yaw ? nullptr : &fixed_yaws, &abs_kernel_ms);
+    } else {
+        for (const kino_rrt_star::Trajectory* trajectory : trajectories) {
+            const Eigen::Vector4d& end = trajectory->TrajectoryPoints.back()->point;
+            results.push_back(computeGainCPU_FlatMap(flat_map, end, cfg.optimize_yaw ? NAN : end[3]));
+        }
+    }
+    for (size_t i = 0; i < results.size(); ++i) {
+        trajectories[i]->gain = results[i].first;
+        if (cfg.optimize_yaw) {
+            trajectories[i]->target_heading = results[i].second;
+        }
+    }
+}
+
 std::pair<double, double> GainEvaluator::checkMarginalBatchedAgainstReference(const std::vector<rrt_star::Node*>& nodes, bool optimize_yaw, bool marginal_split, long& yaw_flips) {
     float ms = 0.0f;
     computeMarginalGainsBatched(nodes, optimize_yaw, marginal_split, ms);
