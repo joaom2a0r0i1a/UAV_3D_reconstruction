@@ -68,7 +68,7 @@ double minJerkTurnTime(double error, const KinoLimits& limits) {
     return std::max({1.875 * turn / limits.max_heading_velocity, std::sqrt(5.7735 * turn / limits.max_heading_acceleration), std::cbrt(60.0 * turn / kTurnJerk)});
 }
 
-void rotateGentle(Node& state, double target_heading, const KinoLimits& limits, double time_left) {
+void rotateMinJerk(Node& state, double target_heading, const KinoLimits& limits, double time_left) {
     const double error = kino_rrt_star::wrapAngle(target_heading - state.point[3]);
     const double rate = state.heading_rate;
     const double accel = state.heading_acceleration;
@@ -139,12 +139,6 @@ Eigen::Vector3d releasedVelocity(const Node& state, double max_snap) {
     return velocity;
 }
 
-void translateSmooth(Node& state, Eigen::Vector3d& accel, const KinoLimits& limits, const Eigen::Vector3d&) {
-    Node ahead = state;
-    rampAcceleration(ahead, accel, limits);
-    rampAcceleration(state, withinVelocity(accel, releasedVelocity(ahead, limits.max_snap), limits), limits);
-}
-
 double shareWithin(double limit, double without, double with) {
     return with <= limit ? 1.0 : std::clamp((limit - without) / (with - without), 0.0, 1.0);
 }
@@ -205,12 +199,10 @@ void translateFull(Node& state, Eigen::Vector3d& accel, const KinoLimits& limits
 const std::vector<KinoModel>& KinoModel::all() {
     static const std::vector<KinoModel> models = {
         {"basic", 0.1, false, false, translateBasic, rotateBasic},
-        {"smooth", 0.0, true, false, translateSmooth, rotateBasic},
-        {"gentle", 0.0, true, false, translateSmooth, rotateGentle},
-        {"full", 0.0, true, false, translateFull, rotateGentle},
-        {"mirror", 0.0, true, true, translateFull, rotateGentle},
-        {"sprint", 0.04, true, true, translateSprint, rotateGentle},
-        {"swift", 0.04, true, true, translateSwift, rotateGentle},
+        {"full", 0.0, true, false, translateFull, rotateMinJerk},
+        {"mirror", 0.0, true, true, translateFull, rotateMinJerk},
+        {"sprint", 0.04, true, true, translateSprint, rotateMinJerk},
+        {"swift", 0.04, true, true, translateSwift, rotateMinJerk},
     };
     return models;
 }
