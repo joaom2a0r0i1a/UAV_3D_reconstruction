@@ -237,6 +237,10 @@ void kino_rrt_star::steer_trajectory_angular(Trajectory* fromTrajectory, double 
     addEdgeStats(edge_start, 0);
 }
 
+Eigen::Vector3d kino_rrt_star::brakingAcceleration(const Trajectory* trajectory, double duration) {
+    return -trajectory->TrajectoryPoints.back()->velocity / duration;
+}
+
 bool kino_rrt_star::headingReached(const Trajectory* trajectory, double target_heading) {
     return std::abs(wrapAngle(trajectory->TrajectoryPoints.back()->point[3] - target_heading)) <= kHeadingTolerance;
 }

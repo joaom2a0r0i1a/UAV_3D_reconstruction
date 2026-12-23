@@ -92,12 +92,14 @@ add_library(AEP_lib
   # Add library targets
 add_library(KAEP_lib
   src/KAEP/KAEP.cpp
+  src/kino_corrector.cpp
   src/kino_reference.cpp
   src/planner_helpers.cpp
   )
 
 add_library(KinoBench_lib
   src/KinoBench/KinoBench.cpp
+  src/kino_corrector.cpp
   src/kino_reference.cpp
   )
 

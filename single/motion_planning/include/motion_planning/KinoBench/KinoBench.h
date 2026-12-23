@@ -16,7 +16,9 @@
 #include <mrs_lib/subscribe_handler.h>
 
 #include <Eigen/Core>
+#include <rrt_construction/kino_model.h>
 #include <rrt_construction/kino_rrt_star_kd.h>
+#include "motion_planning/kino_corrector.h"
 #include "motion_planning/kino_reference.h"
 
 #include <memory>
@@ -33,10 +35,7 @@ class KinoBench {
 
     struct Speed {
         std::string constraints;
-        double max_velocity;
-        double max_accel;
-        double max_jerk;
-        double max_snap;
+        KinoLimits limits;
     };
 
     struct EdgeCommand {
@@ -56,7 +55,7 @@ class KinoBench {
     void replayStep();
     void buildScript();
     bool setSpeed(size_t speed);
-    std::unique_ptr<kino_rrt_star::Trajectory> brakeEdge(kino_rrt_star::Trajectory* from, const Speed& speed);
+    std::unique_ptr<kino_rrt_star::Trajectory> brakeEdge(kino_rrt_star::Trajectory* from, const KinoLimits& limits);
     std::unique_ptr<kino_rrt_star::Trajectory> steerEdge(kino_rrt_star::Trajectory* root, const EdgeCommand& command);
     bool insideBox(const Eigen::Vector4d& point) const;
     bool insideBox(const kino_rrt_star::Trajectory& edge) const;
@@ -76,8 +75,6 @@ class KinoBench {
 
     std::string ns_;
     std::string frame_id_;
-    double max_heading_velocity_;
-    double max_heading_accel_;
     double replan_time_left_;
     double altitude_;
     double start_x_;

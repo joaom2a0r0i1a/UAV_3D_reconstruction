@@ -4,6 +4,7 @@
 #include <Eigen/Dense>
 #include <vector>
 
+#include <rrt_construction/kino_model.h>
 #include <rrt_construction/kino_rrt_star_kd.h>
 
 /// Force behind the acceleration the controller asks for, fitted on recorded flights.
@@ -23,14 +24,6 @@ struct KinoHeading {
     double lag;
 };
 
-/// Limits of the MRS constraint group the tracker flies with.
-struct KinoTracking {
-    double max_velocity;
-    double max_acceleration;
-    double max_jerk;
-    double max_snap;
-};
-
 /// Copy of the MRS tracker, controller and state estimator with the UAV: shifts a reference until the copied UAV flies the planned one.
 class KinoMirror {
   public:
@@ -45,7 +38,7 @@ class KinoMirror {
         double commanded_at = 0.0;
     };
 
-    KinoMirror(const KinoAirframe& horizontal, const KinoAirframe& vertical, const KinoHeading& heading, const KinoTracking& tracking);
+    KinoMirror(const KinoAirframe& horizontal, const KinoAirframe& vertical, const KinoHeading& heading, const KinoLimits& limits);
 
     void reset();
     /// room: free metres around each planned point; the shifted reference stays in that tube around the planned path.

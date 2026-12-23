@@ -35,6 +35,7 @@ add_library(replay_common SHARED
   planner_replay.cpp
   ${PATCHED_PACKAGE}/src/kino_reference.cpp
   ${PATCHED_TREE}/src/kino_rrt_star_kd.cpp
+  ${PACKAGE}/src/kino_corrector.cpp
   ${PACKAGE}/src/planner_helpers.cpp
   )
 add_library(KAEP_seams SHARED ${PATCHED_PACKAGE}/src/KAEP/KAEP.cpp)

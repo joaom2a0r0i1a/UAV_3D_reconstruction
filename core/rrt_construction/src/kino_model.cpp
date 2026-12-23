@@ -198,11 +198,11 @@ void translateFull(Node& state, Eigen::Vector3d& accel, const KinoLimits& limits
 
 const std::vector<KinoModel>& KinoModel::all() {
     static const std::vector<KinoModel> models = {
-        {"basic", 0.1, false, false, translateBasic, rotateBasic},
-        {"full", 0.0, true, false, translateFull, rotateMinJerk},
-        {"mirror", 0.0, true, true, translateFull, rotateMinJerk},
-        {"sprint", 0.04, true, true, translateSprint, rotateMinJerk},
-        {"swift", 0.04, true, true, translateSwift, rotateMinJerk},
+        {"basic", false, translateBasic, rotateBasic},
+        {"full", false, translateFull, rotateMinJerk},
+        {"mirror", true, translateFull, rotateMinJerk},
+        {"sprint", true, translateSprint, rotateMinJerk},
+        {"swift", true, translateSwift, rotateMinJerk},
     };
     return models;
 }

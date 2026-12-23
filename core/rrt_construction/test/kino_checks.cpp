@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -23,6 +24,12 @@ constexpr double kMaxSeedSpeed = 0.9;
 constexpr double kMaxTiltStep = 0.06;
 constexpr double kGravity = 9.81;
 const ka::Limits kSpeeds[] = {{}, {2.5, 2.5, 2.5, 2.0, 2.0, 40.0, 40.0}, {5.0, 5.0, 5.0, 2.0, 2.0, 60.0, 60.0}};
+
+struct Declared {
+    double velocity_overshoot_sec;
+    bool continuous_acceleration;
+};
+const std::map<std::string, Declared> kDeclared = {{"basic", {0.1, false}}, {"full", {0.0, true}}, {"mirror", {0.0, true}}, {"sprint", {0.04, true}}, {"swift", {0.04, true}}};
 
 int failed_cases = 0;
 std::string model_name = "basic";
@@ -309,7 +316,7 @@ void caseK7(const ka::Limits& limits) {
         const ka::Node& end = *new_parent->TrajectoryPoints.back();
         const ka::Node& first = *moved->TrajectoryPoints.front();
         const double gap = (first.point.head<3>() - end.point.head<3>()).norm();
-        const Eigen::Vector3d mean_accel = lib.model().continuous_acceleration ? Eigen::Vector3d(0.5 * (end.acceleration + first.acceleration)) : first.acceleration;
+        const Eigen::Vector3d mean_accel = kDeclared.at(model_name).continuous_acceleration ? Eigen::Vector3d(0.5 * (end.acceleration + first.acceleration)) : first.acceleration;
         const double velocity_error = (first.velocity - mean_accel * kDt - end.velocity).norm();
         const double first_rate = wrapAngle(first.point[3] - end.point[3]) / kDt;
         const double rate_jump = std::abs(first_rate - ka::headingRate(end));
@@ -420,7 +427,7 @@ std::vector<ka::Node> flownChain(kino_rrt_star& lib, std::mt19937& gen, const ka
 
 void caseK9(const ka::Limits& limits) {
     kino_rrt_star lib = modelLib(limits);
-    const KinoModel& model = lib.model();
+    const Declared& declared = kDeclared.at(model_name);
     std::mt19937 gen(9);
     double speed = 0.0, climb = 0.0, accel = 0.0, jerk = 0.0, heading_rate = 0.0, heading_accel = 0.0;
     for (int i = 0; i < 300; ++i) {
@@ -435,8 +442,8 @@ void caseK9(const ka::Limits& limits) {
             heading_accel = std::max(heading_accel, std::abs(states[k].heading_rate - states[k - 1].heading_rate) / kDt);
         }
     }
-    const double overshoot = model.velocity_overshoot * limits.a_max;
-    const double max_jerk = model.continuous_acceleration ? limits.max_jerk : std::numeric_limits<double>::infinity();
+    const double overshoot = declared.velocity_overshoot_sec * limits.a_max;
+    const double max_jerk = declared.continuous_acceleration ? limits.max_jerk : std::numeric_limits<double>::infinity();
     const bool pass = speed <= limits.max_horizontal_velocity + overshoot + kEps && climb <= limits.max_vertical_velocity + overshoot + kEps && accel <= limits.a_max + kEps && jerk <= max_jerk + kEps && heading_rate <= limits.heading_vel + kEps && heading_accel <= limits.heading_accel + kEps;
     char buf[300];
     std::snprintf(buf, sizeof(buf), "300 chains of 6 edges, worst: speed %.3f climb %.3f (limit %.1f + %.2f), acceleration %.3f (%.1f), jerk %.2f (%.0f), heading rate %.3f (2), heading acceleration %.3f (2)", speed, climb, limits.max_horizontal_velocity, overshoot, accel, limits.a_max, jerk, max_jerk, heading_rate, heading_accel);
@@ -453,7 +460,7 @@ double steepestTiltRate(const ka::Limits& limits) {
 
 void caseK10(const ka::Limits& limits, bool judge_as_continuous) {
     kino_rrt_star lib = modelLib(limits);
-    if (!lib.model().continuous_acceleration && !judge_as_continuous) {
+    if (!kDeclared.at(model_name).continuous_acceleration && !judge_as_continuous) {
         std::printf("%s K10 EXEMPT declares no continuous acceleration\n", model_name.c_str());
         return;
     }

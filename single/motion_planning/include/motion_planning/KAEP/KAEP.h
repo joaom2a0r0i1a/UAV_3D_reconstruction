@@ -31,6 +31,7 @@
 #include <Eigen/Core>
 #include <optional>
 #include <rrt_construction/kino_rrt_star_kd.h>
+#include "motion_planning/kino_corrector.h"
 #include "motion_planning/kino_reference.h"
 #include <rrt_construction/kd_tree.h>
 #include <gain_evaluation/gain_evaluator.h>
@@ -63,6 +64,8 @@ class KAEP {
     void GetTransformation();
 
     void planStep();
+    bool rootLost(bool moving_root, bool only_root);
+    bool stuck(bool moving_root, int tree_size, const ros::WallTime& growth_start) const;
     std::vector<kino_rrt_star::Trajectory*> expandTreeTrajectory(kino_rrt_star::Trajectory* root_ptr, int accel_iterations);
     void localPlanner();
     void globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, kino_rrt_star::Trajectory*& best_global_trajectory);

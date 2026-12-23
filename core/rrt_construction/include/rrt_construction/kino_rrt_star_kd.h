@@ -158,6 +158,8 @@ class kino_rrt_star {
 
     static double wrapAngle(double angle);
 
+    static Eigen::Vector3d brakingAcceleration(const Trajectory* trajectory, double duration);
+
     static bool headingReached(const Trajectory* trajectory, double target_heading);
 
     static double minTimeBound(const Eigen::Vector3d& displacement, double max_horizontal_velocity, double max_vertical_velocity);

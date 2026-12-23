@@ -10,13 +10,10 @@ namespace {
 constexpr double kStep = 0.01;
 constexpr double kHorizonStep = 0.2;
 constexpr int kPasses = 20;
-constexpr double kPassGain = 1.0;
 constexpr double kShiftSec = 1.0;
 constexpr double kMaxHeadingShift = 0.8;
 constexpr double kDeviationFadeSec = 0.8;
 
-constexpr double kHeadingVelocity = 2.0;
-constexpr double kHeadingAcceleration = 2.0;
 constexpr double kHeadingJerk = 10.0;
 constexpr double kHeadingSnap = 10.0;
 
@@ -150,12 +147,12 @@ Eigen::Vector3d withinTube(const Eigen::Vector3d& point, const kino_rrt_star::Ti
 
 }
 
-KinoMirror::KinoMirror(const KinoAirframe& horizontal, const KinoAirframe& vertical, const KinoHeading& heading, const KinoTracking& tracking) : heading_(heading) {
-    max_velocity_ << Eigen::Array3d::Constant(tracking.max_velocity), kHeadingVelocity;
-    max_acceleration_ << Eigen::Array3d::Constant(tracking.max_acceleration), kHeadingAcceleration;
-    max_jerk_ << Eigen::Array3d::Constant(tracking.max_jerk), kHeadingJerk;
-    max_snap_ << Eigen::Array3d::Constant(tracking.max_snap), kHeadingSnap;
-    max_shift_ << Eigen::Array3d::Constant(kShiftSec * tracking.max_velocity), kMaxHeadingShift;
+KinoMirror::KinoMirror(const KinoAirframe& horizontal, const KinoAirframe& vertical, const KinoHeading& heading, const KinoLimits& limits) : heading_(heading) {
+    max_velocity_ << limits.max_horizontal_velocity, limits.max_horizontal_velocity, limits.max_vertical_velocity, limits.max_heading_velocity;
+    max_acceleration_ << Eigen::Array3d::Constant(limits.max_acceleration), limits.max_heading_acceleration;
+    max_jerk_ << Eigen::Array3d::Constant(limits.max_jerk), kHeadingJerk;
+    max_snap_ << Eigen::Array3d::Constant(limits.max_snap), kHeadingSnap;
+    max_shift_ << kShiftSec * max_velocity_.head<3>(), kMaxHeadingShift;
 
     const Prediction tracker = predict(trackerTransition, [](double dt) { return Eigen::VectorXd(Eigen::Vector4d(0.0, 0.0, 0.0, dt)); }, 4, kHorizon);
     const Eigen::MatrixXd inputs = optimalInputs(tracker, kTrackerCost.replicate(kHorizon, 1), kTrackerInputCost);
@@ -297,7 +294,7 @@ KinoMirror::TimedReference KinoMirror::shift(const TimedReference& planned, doub
             }
             const double ahead = due - now;
             const Eigen::Vector4d flown = state.position() + (deviation + deviation_rate * ahead) * std::exp(-ahead / kDeviationFadeSec);
-            const Eigen::Array4d shift = (shifted.points[i] - target.points[i] + kPassGain * (target.points[i] - flown)).array();
+            const Eigen::Array4d shift = (shifted.points[i] - target.points[i] + (target.points[i] - flown)).array();
             shifted.points[i] = target.points[i] + shift.max(-max_shift_).min(max_shift_).matrix();
             shifted.points[i].head<3>() = withinTube(shifted.points[i].head<3>(), target, room);
         }

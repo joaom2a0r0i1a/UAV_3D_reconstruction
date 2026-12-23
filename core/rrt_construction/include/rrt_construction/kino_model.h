@@ -21,10 +21,6 @@ struct KinoModel {
     using Node = kino_rrt_star::Node;
 
     std::string name;
-    /// Velocity over the limit, in seconds of full acceleration.
-    double velocity_overshoot;
-    /// Acceleration carried through joins and roots.
-    bool continuous_acceleration;
     /// The sent reference is shifted by KinoMirror until the UAV flies the planned one.
     bool mirrored;
 
