@@ -374,6 +374,7 @@ void KAEP::localPlanner() {
         }
 
         // Add previous best branch
+        const ros::WallTime branch_t0 = ros::WallTime::now();
         for (size_t i = 2; i < best_branch.size(); ++i) {
             const Eigen::Vector4d& node_position = best_branch[i]->TrajectoryPoints.back()->point;
 
@@ -391,6 +392,7 @@ void KAEP::localPlanner() {
 
             ++j;
         }
+        generation_time_ += ros::WallTime::now() - branch_t0;
         scorePending(false);
 
         if (j >= N_max && best_score_ > g_zero) {
@@ -399,6 +401,7 @@ void KAEP::localPlanner() {
 
         best_branch.clear();
 
+        const ros::WallTime growth_t0 = ros::WallTime::now();
         Eigen::Vector3d rand_point;
         KinoRRTStar.computeSamplingDimensions(bounded_radius, rand_point);
         rand_point += root_ptr->TrajectoryPoints.front()->point.head(3);
@@ -433,6 +436,7 @@ void KAEP::localPlanner() {
             ++accel_iteration;
             pending.push_back(KinoRRTStar.addKDTreeTrajectory(std::move(new_trajectory)));
         }
+        generation_time_ += ros::WallTime::now() - growth_t0;
 
         if (accel_iteration == 0) {
             continue;
@@ -569,6 +573,7 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
             gplan_start_ = ros::WallTime::now();
             collision_id_counter_ = 0;
         }
+        const ros::WallTime growth_t0 = ros::WallTime::now();
         Eigen::Vector3d global_rand_point;
         KinoRRTStar.computeSamplingDimensions(bounded_radius, global_rand_point);
         global_rand_point += global_root_ptr->TrajectoryPoints.front()->point.head(3);
@@ -616,6 +621,7 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
                 goal_candidates.push_back(added_global);
             }
         }
+        generation_time_ += ros::WallTime::now() - growth_t0;
 
         if (accel_iteration == 0) {
             continue;
@@ -912,10 +918,12 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
             {
                 const ros::WallTime plan_t0 = ros::WallTime::now();
                 rotate_ms_ = 0.0;
+                generation_time_ = ros::WallDuration(0.0);
                 KinoRRTStar.resetEdgeStats();
                 planStep();
                 const double step_ms = (ros::WallTime::now() - plan_t0).toSec() * 1000.0;
                 const long edge_states = KinoRRTStar.edgeStates();
+                ROS_INFO("[KAEP]: Tree generation time %.1f ms", generation_time_.toSec() * 1000.0);
                 ROS_INFO("[KAEP]: Replan planning time %.1f ms", step_ms - rotate_ms_);
                 ROS_INFO("[KAEP]: Edge generation %.3f us per state (%ld states, %.1f ms)", edge_states > 0 ? KinoRRTStar.edgeTimeUs() / edge_states : 0.0, edge_states, KinoRRTStar.edgeTimeUs() / 1000.0);
             }

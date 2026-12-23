@@ -227,6 +227,7 @@ class KAEP {
     int collision_id_counter_;
     int iteration_;
     double rotate_ms_ = 0.0;
+    ros::WallDuration generation_time_;
 
     // Instances
     kino_rrt_star KinoRRTStar;

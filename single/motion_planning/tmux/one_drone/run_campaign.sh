@@ -222,6 +222,15 @@ set_nbvp(){
   log "RH_NBVP optimize_yaw=$1 N_max=$2 N_term=$3 step=$4 fixed_step=$5 objective=${6:-expdecay} horizon=${7:-1}"
 }
 
+# Set KAEP, args nmax nterm nmin kino_model, an empty model keeps the yaml's
+set_kaep(){
+  export PLANNER_KAEP_NMAX="$1"
+  export PLANNER_KAEP_NTERM="$2"
+  export PLANNER_KAEP_NMIN="$3"
+  export KAEP_KINO_MODEL="$4"
+  log "KAEP N_max=$1 N_termination=$2 N_min_nodes=$3 kino_model=${4:-(yaml)}"
+}
+
 # ---- Preflight Checks ----
 # Check the live config, args world planner
 preflight(){
@@ -466,6 +475,10 @@ if [ "$DO_RUN" = 1 ]; then
       preflight "$WORLD" "$PLANNER"
       case "$gain" in marg) mspec=true ;; *) mspec=false ;; esac
       run_cond "$label" "$mspec" "$rrt" "$split"
+    elif [ "$PLANNER" = kaep ]; then
+      set_kaep "$f3" "$f4" "$f5" "$f6"
+      preflight "$WORLD" "$PLANNER"
+      case "$gain" in abs) run_cond "$label" false ;; *) die "KAEP has no gain mode '$gain' (use abs)" ;; esac
     else
       nmax="$f3"
       nterm="$f4"

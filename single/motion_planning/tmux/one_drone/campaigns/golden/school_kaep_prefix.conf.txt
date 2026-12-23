@@ -5,11 +5,11 @@
 ==========================================================
 [TIME] world -> school (grass_plane_school.world, spawn -22 0 0.5 0, uav_radius=1.5, AEP N=50/300, RH_NBVP N=50/300)
 [TIME] planner -> kaep
-[TIME] RH_NBVP optimize_yaw=true N_max=50 N_term=300 step=2.0 fixed_step=false objective=expdecay horizon=1
+[TIME] KAEP N_max=50 N_termination=300 N_min_nodes=150 kino_model=(yaml)
 [TIME] PREFLIGHT OK, school / kaep
-[TIME] ===== SCH_KAEP_PRE START (target N=5 x 1850s, early_stop=true, spec=SCH_KAEP_PRE:false:true:gpu:false:false) =====
+[TIME] ===== SCH_KAEP_PRE START (target N=5 x 1850s, early_stop=true, spec=SCH_KAEP_PRE:false:false:gpu:false:false) =====
        DRY: AEP_EARLY_STOP=true AEP_EARLY_STOP_GRACE=60.0 \
-            supervise "SCH_KAEP_PRE" "5" "1850" "SCH_KAEP_PRE:false:true:gpu:false:false"
+            supervise "SCH_KAEP_PRE" "5" "1850" "SCH_KAEP_PRE:false:false:gpu:false:false"
 [TIME] === EVAL stage-1 per label (school GT=school eval_mode=gt evaluate=true evaluate_volume=false) ===
        DRY: eval stage-1 SCH_KAEP_PRE (target_directory=data/SCH_KAEP_PRE gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
        DRY: eval stage-2 multi_series series_labels=SCH_KAEP_PRE eval_mode=gt evaluate=true evaluate_volume=false -> mv multi_series_evaluation -> multi_series_school_kaep_prefix

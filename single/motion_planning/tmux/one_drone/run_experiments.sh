@@ -66,6 +66,12 @@ write_overrides() {
       add evaluation/optimize_yaw "$RH_NBVP_OPTIMIZE_YAW"
       add evaluation/objective "$RH_NBVP_OBJECTIVE"
     fi
+    if [ "$PLANNER_KIND" = kaep ]; then
+      add local_planning/N_max "$PLANNER_KAEP_NMAX"
+      add local_planning/N_termination "$PLANNER_KAEP_NTERM"
+      add global_planning/N_min_nodes "$PLANNER_KAEP_NMIN"
+      add path/kino_model "$KAEP_KINO_MODEL"
+    fi
   } | sort -s -t/ -k1,1 | awk '{ split($1, k, "/"); if (k[1] != s) { print k[1] ":"; s = k[1] } print "  " k[2] ": " $2 }'
 }
 
@@ -104,6 +110,10 @@ export RH_NBVP_FIXED_STEP=${RH_NBVP_FIXED_STEP:-}
 export RH_NBVP_OBJECTIVE=${RH_NBVP_OBJECTIVE:-}
 export RH_NBVP_HORIZON=${RH_NBVP_HORIZON:-}
 export AEP_OBJECTIVE=${AEP_OBJECTIVE:-}
+export PLANNER_KAEP_NMAX=${PLANNER_KAEP_NMAX:-}
+export PLANNER_KAEP_NTERM=${PLANNER_KAEP_NTERM:-}
+export PLANNER_KAEP_NMIN=${PLANNER_KAEP_NMIN:-}
+export KAEP_KINO_MODEL=${KAEP_KINO_MODEL:-}
 EOF
   # Campaign overrides for the planner, loaded by planner.launch
   (
