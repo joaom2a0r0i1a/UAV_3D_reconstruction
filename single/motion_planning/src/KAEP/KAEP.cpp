@@ -56,7 +56,6 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     param_loader.loadParam("global_planning/global_max_acceleration_iterations", global_max_accel_iterations);
     param_loader.loadParam("global_planning/img_enabled", img_enabled_, true);
 
-    // Gain Evaluation
     std::string eval_compute_name;
     param_loader.loadParam("evaluation/compute", eval_compute_name, std::string("gpu"));
     eval_compute = GainEvaluator::evalComputeFromString(eval_compute_name);
@@ -762,7 +761,6 @@ void KAEP::getBestGlobalTrajectory(const std::vector<kino_rrt_star::Trajectory*>
     ROS_INFO("[KAEP]: Chosen Goal: [%f, %f, %f]", best_global_trajectory->TrajectoryPoints.back()->point[0], best_global_trajectory->TrajectoryPoints.back()->point[1], best_global_trajectory->TrajectoryPoints.back()->point[2]);
     ROS_INFO("[KAEP]: Chosen Goal Gain, Cost & Score: [%f, %f, %f]", best_global_trajectory->gain, best_global_trajectory->cost2, best_global_trajectory->score);
 
-    // Turn Along the Path
     std::vector<kino_rrt_star::Trajectory*> path;
     for (kino_rrt_star::Trajectory* edge = best_global_trajectory; edge->parent; edge = edge->parent) {
         path.push_back(edge);

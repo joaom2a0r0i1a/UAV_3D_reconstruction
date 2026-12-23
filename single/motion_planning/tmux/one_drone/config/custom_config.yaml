@@ -40,7 +40,7 @@ mrs_uav_managers:
 
   constraint_manager:
 
-    # external(f450.yaml): allows the rtk estimator only slow and medium
+    # external(f450.yaml): rtk lacks fast
     allowed_constraints:
       rtk: ["slow", "medium", "fast"]
 

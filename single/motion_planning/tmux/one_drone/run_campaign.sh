@@ -222,13 +222,13 @@ set_nbvp(){
   log "RH_NBVP optimize_yaw=$1 N_max=$2 N_term=$3 step=$4 fixed_step=$5 objective=${6:-expdecay} horizon=${7:-1}"
 }
 
-# Set KAEP, args nmax nterm nmin kino_model, an empty model keeps the yaml's
 set_kaep(){
-  export PLANNER_KAEP_NMAX="$1"
-  export PLANNER_KAEP_NTERM="$2"
-  export PLANNER_KAEP_NMIN="$3"
-  export KAEP_KINO_MODEL="$4"
-  log "KAEP N_max=$1 N_termination=$2 N_min_nodes=$3 kino_model=${4:-(yaml)}"
+  local n_max="$1" n_termination="$2" n_min_nodes="$3" kino_model="$4"
+  export PLANNER_KAEP_NMAX="$n_max"
+  export PLANNER_KAEP_NTERM="$n_termination"
+  export PLANNER_KAEP_NMIN="$n_min_nodes"
+  export KAEP_KINO_MODEL="$kino_model"
+  log "KAEP N_max=$n_max N_termination=$n_termination N_min_nodes=$n_min_nodes kino_model=${kino_model:-(yaml)}"
 }
 
 # ---- Preflight Checks ----

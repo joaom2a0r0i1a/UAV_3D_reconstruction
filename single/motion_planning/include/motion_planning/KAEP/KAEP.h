@@ -157,7 +157,6 @@ class KAEP {
     // Timer Parameters
     double timer_main_rate;
 
-    // Gain Evaluation
     GainEvaluator::EvalCompute eval_compute;
     Eigen::Vector3d map_origin_;
     Eigen::Vector3i map_dim_;
