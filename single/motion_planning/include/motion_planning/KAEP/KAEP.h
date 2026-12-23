@@ -66,7 +66,7 @@ class KAEP {
     void globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, kino_rrt_star::Trajectory*& best_global_trajectory);
 
     void getGlobalFrontiers(std::vector<Eigen::Vector3d>& GlobalFrontiers);
-    bool nearGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, const kino_rrt_star::Trajectory* trajectory);
+    bool nearGlobalGoal(const kino_rrt_star::Trajectory* trajectory);
     void getBestGlobalTrajectory(const std::vector<kino_rrt_star::Trajectory*>& global_goals, kino_rrt_star::Trajectory*& best_global_trajectory);
 
     void cacheNode(kino_rrt_star::Trajectory* trajectory);

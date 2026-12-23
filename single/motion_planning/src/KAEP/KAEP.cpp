@@ -561,6 +561,11 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
 
     ROS_INFO("[KAEP]: Start Expanding Global");
 
+    goals_tree.clearKDTreePoints();
+    for (const Eigen::Vector3d& frontier : GlobalFrontiers) {
+        goals_tree.addKDTreePoint(frontier);
+    }
+
     flat_map_ = segment_evaluator.flattenMap(map_origin_, map_dim_);
     segment_evaluator.cacheMapOnGPU(flat_map_, map_origin_, map_dim_);
 
@@ -684,7 +689,7 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
             kino_rrt_star::Trajectory* added_global = KinoRRTStar.addKDTreeTrajectory(std::move(global_new_trajectory));
             visualize_trajectory(added_global, ns);
 
-            if (nearGlobalGoal(GlobalFrontiers, added_global)) {
+            if (nearGlobalGoal(added_global)) {
                 goal_candidates.push_back(added_global);
             }
         }
@@ -725,27 +730,10 @@ void KAEP::getGlobalFrontiers(std::vector<Eigen::Vector3d>& GlobalFrontiers) {
     }
 }
 
-bool KAEP::nearGlobalGoal(const std::vector<Eigen::Vector3d>& GlobalFrontiers, const kino_rrt_star::Trajectory* trajectory) {
-    // Initialize KD Tree
-    goals_tree.clearKDTreePoints();
-    if (GlobalFrontiers.empty()) {
-        return false;
-    }
-    for (size_t i = 0; i < GlobalFrontiers.size(); ++i) {
-        goals_tree.addKDTreePoint(GlobalFrontiers[i]);
-    }
-
-    // Find the nearest node in the KD Tree
+bool KAEP::nearGlobalGoal(const kino_rrt_star::Trajectory* trajectory) {
     Eigen::Vector3d nearest_goal;
     goals_tree.findNearestKDPoint(trajectory->TrajectoryPoints.back()->point.head(3), nearest_goal);
-    if (nearest_goal.size() <= 0) {
-        goals_tree.clearKDTreePoints();
-        return false;
-    }
-
-    const bool near = (nearest_goal - trajectory->TrajectoryPoints.back()->point.head(3)).norm() < tolerance;
-    goals_tree.clearKDTreePoints();
-    return near;
+    return (nearest_goal - trajectory->TrajectoryPoints.back()->point.head(3)).norm() < tolerance;
 }
 
 void KAEP::getBestGlobalTrajectory(const std::vector<kino_rrt_star::Trajectory*>& global_goals, kino_rrt_star::Trajectory*& best_global_trajectory) {
