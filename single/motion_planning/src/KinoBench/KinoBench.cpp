@@ -14,10 +14,6 @@ constexpr double kClimbTolerance = 0.3;
 constexpr int kBoxAttempts = 100;
 constexpr double kGotoLoadSec = 0.5;
 
-double wrapAngle(double angle) {
-    return std::atan2(std::sin(angle), std::cos(angle));
-}
-
 }
 
 KinoBench::KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private) : nh_(nh), nh_private_(nh_private) {
@@ -215,7 +211,7 @@ std::unique_ptr<kino_rrt_star::Trajectory> KinoBench::steerEdge(kino_rrt_star::T
     }
     for (int attempt = 0; attempt < kBoxAttempts; ++attempt) {
         Eigen::Vector3d accel = bench_to_world * command.accel_bench_frame;
-        double target = wrapAngle(start_heading_ + command.heading_offset);
+        double target = kino_rrt_star::wrapAngle(start_heading_ + command.heading_offset);
         if (command.random) {
             lib_.computeAccelerationSampling(limits.max_acceleration, accel);
             target = heading(gen_);

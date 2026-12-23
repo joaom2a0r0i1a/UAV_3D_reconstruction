@@ -347,7 +347,6 @@ std::vector<kino_rrt_star::Trajectory*> KAEP::expandTreeTrajectory(kino_rrt_star
         Eigen::Vector3d accel;
         KinoRRTStar.computeAccelerationSampling(max_accel, accel);
 
-        // Collision Check
         Eigen::Vector3d end;
         if (!isEdgeCollisionFree(nearest_trajectory, accel, end)) {
             collision_id_counter_++;
@@ -428,7 +427,6 @@ void KAEP::localPlanner() {
         }
     };
 
-    // Reuse Previous Best Branch
     const ros::WallTime branch_t0 = ros::WallTime::now();
     std::vector<kino_rrt_star::Trajectory*> branch_candidates;
     for (size_t i = 2; i < best_branch.size(); ++i) {
@@ -448,7 +446,6 @@ void KAEP::localPlanner() {
     scoreTrajectories(branch_candidates);
     best_branch.clear();
 
-    // Batched RRT Expansion
     int j = 1 + branch_candidates.size();
     collision_id_counter_ = 0;
     ros::WallTime plan_start_ = ros::WallTime::now();
@@ -497,7 +494,6 @@ void KAEP::localPlanner() {
         }
         scoreTrajectories(batch);
 
-        // Switch to Global Planner
         if (j >= N_termination && best_score_ <= g_zero) {
             cacheHighGainNodes();
             ROS_INFO("[KAEP]: Going to Global Planning");
@@ -548,7 +544,6 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
 
     std::vector<kino_rrt_star::Trajectory*> all_global_goals;
 
-    // Frontier KD Tree
     goals_tree.clearKDTreePoints();
     goals_tree.initializeKDTreeWithPoints(GlobalFrontiers);
 
@@ -624,7 +619,6 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
             m += !added.empty();
         }
 
-        // Qualify and Score Goals
         evaluateGains(goal_candidates);
         for (kino_rrt_star::Trajectory* goal : goal_candidates) {
             if (goal->gain >= 0.1 && canBrake(goal)) {

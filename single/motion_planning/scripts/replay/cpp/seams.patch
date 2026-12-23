@@ -301,7 +301,7 @@ index 0fb7303..43fd757 100644
  }
 
 @@ -451,11 +515,11 @@ void KAEP::localPlanner() {
-     // Batched RRT Expansion
+
      int j = 1 + branch_candidates.size();
      collision_id_counter_ = 0;
 -    ros::WallTime plan_start_ = ros::WallTime::now();
