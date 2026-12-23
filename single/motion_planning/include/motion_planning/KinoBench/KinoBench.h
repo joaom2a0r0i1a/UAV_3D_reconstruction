@@ -107,6 +107,7 @@ class KinoBench {
     ros::Publisher pub_start_;
     ros::Publisher pub_initial_reference_;
     ros::Publisher pub_sent_trajectory_;
+    ros::Publisher pub_planned_states_;
     mrs_lib::SubscribeHandler<mrs_msgs::UavState> sub_uav_state_;
     mrs_lib::SubscribeHandler<mrs_msgs::ControlManagerDiagnostics> sub_control_manager_diag_;
     ros::ServiceServer ss_start_;

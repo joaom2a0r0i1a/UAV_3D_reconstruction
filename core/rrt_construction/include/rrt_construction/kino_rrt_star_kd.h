@@ -154,6 +154,9 @@ class kino_rrt_star {
 
     static TimedReference resampleReference(const TimedReference& reference, double t);
 
+    /// Attitude of a multirotor whose thrust gives the acceleration and whose body x axis points along the heading.
+    static Eigen::Quaterniond attitudeFrom(const Eigen::Vector3d& acceleration, double heading);
+
     void copyBranchTo(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory, Trajectory*& nextBestTrajectory);
 
     void copyBranchTo(Trajectory* trajectory, std::vector<std::unique_ptr<Trajectory>>& fullTrajectory);

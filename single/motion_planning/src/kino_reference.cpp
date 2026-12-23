@@ -5,6 +5,19 @@
 
 namespace kino_reference {
 
+namespace {
+
+template <typename Message>
+Message toMessage(const Eigen::Vector3d& v) {
+    Message message;
+    message.x = v.x();
+    message.y = v.y();
+    message.z = v.z();
+    return message;
+}
+
+}
+
 mrs_msgs::TrajectoryReference makeTrajectory(const kino_rrt_star::TimedReference& reference, double now, const std::string& frame_id, int input_id) {
     const kino_rrt_star::TimedReference resampled = kino_rrt_star::resampleReference(reference, now);
     mrs_msgs::TrajectoryReference trajectory;
@@ -82,6 +95,29 @@ std::vector<std::unique_ptr<kino_rrt_star::Trajectory>> safeTail(const std::vect
 
 void logSend(const Send& send, size_t committed_states, size_t tail_states, const std::string& tag) {
     ROS_INFO("[%s]: Sent root at planned time %.3f, %zu committed and %zu tail states", tag.c_str(), send.reference.t0 + send.root_index * send.reference.dt, committed_states, tail_states);
+}
+
+mrs_msgs::MpcPredictionFullState makePlannedStates(const Send& send, const std::vector<kino_rrt_star::Node>& committed, const std::string& frame_id, int input_id) {
+    mrs_msgs::MpcPredictionFullState planned;
+    planned.header.frame_id = frame_id;
+    planned.header.stamp = ros::Time::now();
+    planned.input_id = input_id;
+    planned.use_orientation = true;
+    const int first = send.root_index - static_cast<int>(committed.size()) + 1;
+    for (size_t i = 0; i < committed.size(); ++i) {
+        const kino_rrt_star::Node& node = committed[i];
+        const Eigen::Quaterniond attitude = kino_rrt_star::attitudeFrom(node.acceleration, node.point[3]);
+        geometry_msgs::Quaternion orientation = toMessage<geometry_msgs::Quaternion>(attitude.vec());
+        orientation.w = attitude.w();
+        planned.stamps.push_back(ros::Time(send.reference.t0 + (first + static_cast<int>(i)) * send.reference.dt));
+        planned.position.push_back(toMessage<geometry_msgs::Point>(node.point.head<3>()));
+        planned.orientation.push_back(orientation);
+        planned.velocity.push_back(toMessage<geometry_msgs::Vector3>(node.velocity));
+        planned.acceleration.push_back(toMessage<geometry_msgs::Vector3>(node.acceleration));
+        planned.heading.push_back(node.point[3]);
+        planned.heading_rate.push_back(node.heading_rate);
+    }
+    return planned;
 }
 
 double timeLeft(const mrs_msgs::TrackerStatus& status, double dt) {

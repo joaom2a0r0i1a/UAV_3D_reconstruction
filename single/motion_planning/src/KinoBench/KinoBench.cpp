@@ -63,6 +63,7 @@ KinoBench::KinoBench(const ros::NodeHandle& nh, const ros::NodeHandle& nh_privat
     pub_start_ = nh_private_.advertise<std_msgs::Bool>("simulation_ready", 1);
     pub_initial_reference_ = nh_private_.advertise<mrs_msgs::ReferenceStamped>("initial_reference_out", 5);
     pub_sent_trajectory_ = nh_private_.advertise<mrs_msgs::TrajectoryReference>("sent_trajectory_out", 10);
+    pub_planned_states_ = nh_private_.advertise<mrs_msgs::MpcPredictionFullState>("planned_states_out", 10);
 
     mrs_lib::SubscribeHandlerOptions shopts;
     shopts.nh = nh_private_;
@@ -289,9 +290,11 @@ void KinoBench::planStep() {
     ROS_INFO("[KinoBench]: Edge generation %.3f us per state (%ld states, %.1f ms)", edge_states > 0 ? lib_.edgeTimeUs() / edge_states : 0.0, edge_states, lib_.edgeTimeUs() / 1000.0);
 
     std::vector<Eigen::Vector4d> branch;
+    std::vector<kino_rrt_star::Node> committed;
     for (const auto& edge : edges) {
         for (const auto& node : edge->TrajectoryPoints) {
             branch.push_back(node->point);
+            committed.push_back(*node);
         }
     }
     const double send_time = ros::Time::now().toSec();
@@ -301,6 +304,7 @@ void KinoBench::planStep() {
         changeState(State::Stopped);
         return;
     }
+    pub_planned_states_.publish(kino_reference::makePlannedStates(reference, committed, ns_ + "/" + frame_id_, iteration_));
     timeline_.sent(reference, control_manager_diag_.tracker_status, ros::Time::now());
     last_end_ = std::make_unique<kino_rrt_star::Node>(*edges.back()->TrajectoryPoints.back());
     for (const auto& edge : edges) {

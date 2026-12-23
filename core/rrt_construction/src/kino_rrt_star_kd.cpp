@@ -7,6 +7,7 @@ namespace {
 
 constexpr double kSampleIndexEps = 1e-6;
 constexpr int kMaxStopSteps = 1000;
+constexpr double kGravity = 9.81;
 
 double wrapAngle(double angle) {
     return std::atan2(std::sin(angle), std::cos(angle));
@@ -309,6 +310,15 @@ kino_rrt_star::TimedReference kino_rrt_star::resampleReference(const TimedRefere
         out.points.push_back((1.0 - c) * reference.points[lower] + c * reference.points[upper]);
     }
     return out;
+}
+
+Eigen::Quaterniond kino_rrt_star::attitudeFrom(const Eigen::Vector3d& acceleration, double heading) {
+    const Eigen::Vector3d up = (acceleration + Eigen::Vector3d(0.0, 0.0, kGravity)).normalized();
+    const Eigen::Vector2d ahead(std::cos(heading), std::sin(heading));
+    const Eigen::Vector3d front = Eigen::Vector3d(ahead.x(), ahead.y(), -up.head<2>().dot(ahead) / up.z()).normalized();
+    Eigen::Matrix3d rotation;
+    rotation << front, up.cross(front), up;
+    return Eigen::Quaterniond(rotation);
 }
 
 void kino_rrt_star::resetEdgeStats() {

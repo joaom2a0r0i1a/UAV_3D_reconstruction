@@ -3,6 +3,7 @@
 
 #include <ros/ros.h>
 
+#include <mrs_msgs/MpcPredictionFullState.h>
 #include <mrs_msgs/TrackerStatus.h>
 #include <mrs_msgs/TrajectoryReference.h>
 #include <mrs_msgs/TrajectoryReferenceSrv.h>
@@ -48,6 +49,8 @@ struct Send {
 };
 
 void logSend(const Send& send, size_t committed_states, size_t tail_states, const std::string& tag);
+
+mrs_msgs::MpcPredictionFullState makePlannedStates(const Send& send, const std::vector<kino_rrt_star::Node>& committed, const std::string& frame_id, int input_id);
 
 class Timeline {
   public:

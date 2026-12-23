@@ -111,6 +111,7 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     pub_voxels = nh_private_.advertise<visualization_msgs::MarkerArray>("unknown_voxels_out", 10);
     pub_initial_reference = nh_private_.advertise<mrs_msgs::ReferenceStamped>("initial_reference_out", 5);
     pub_sent_trajectory = nh_private_.advertise<mrs_msgs::TrajectoryReference>("sent_trajectory_out", 10);
+    pub_planned_states = nh_private_.advertise<mrs_msgs::MpcPredictionFullState>("planned_states_out", 10);
     pub_status = nh_private_.advertise<std_msgs::String>("status_out", 10, true);
 
     /* Subscribers */
@@ -990,6 +991,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
             visualize_unknown_voxels(next_best_trajectory->TrajectoryPoints.back().get());
 
             std::vector<Eigen::Vector4d> branch;
+            std::vector<kino_rrt_star::Node> committed;
             std::vector<Eigen::Vector4d> segment_ends;
             kino_rrt_star::Trajectory* const target_trajectory = next_best_trajectory;
             const kino_rrt_star::Node branch_end = *next_best_trajectory->TrajectoryPoints.back();
@@ -998,11 +1000,13 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 segment_ends.push_back(next_best_trajectory->TrajectoryPoints.back()->point);
                 for (int i = next_best_trajectory->TrajectoryPoints.size() - 1; i >= 0; i--) {
                     branch.push_back(next_best_trajectory->TrajectoryPoints[i]->point);
+                    committed.push_back(*next_best_trajectory->TrajectoryPoints[i]);
                 }
                 next_best_trajectory = next_best_trajectory->parent;
             }
 
             std::reverse(branch.begin(), branch.end());
+            std::reverse(committed.begin(), committed.end());
 
             // Store Flown Path
             if (executed_path_.empty() && next_best_trajectory) {
@@ -1046,6 +1050,7 @@ void KAEP::timerMain(const ros::TimerEvent& event) {
                 changeState(STATE_STOPPED);
                 return;
             }
+            pub_planned_states.publish(kino_reference::makePlannedStates(timed_reference, committed, ns + "/" + frame_id, iteration_));
             timeline_.sent(timed_reference, control_manager_diag.tracker_status, ros::Time::now());
             goto_global_planning = false;
             kino_reference::logSend(timed_reference, branch.size(), tail_states, "KAEP");

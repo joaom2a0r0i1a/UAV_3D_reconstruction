@@ -246,6 +246,7 @@ class KAEP {
     ros::Publisher pub_node;
     ros::Publisher pub_initial_reference;
     ros::Publisher pub_sent_trajectory;
+    ros::Publisher pub_planned_states;
     ros::Publisher pub_frustum;
     ros::Publisher pub_voxels;
     ros::Publisher pub_status;

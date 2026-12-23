@@ -4,7 +4,9 @@
 Usage (in noetic_ws, rosbag needed):
   tracking_metrics.py switches RUN [RUN ...]   the three replan-switch checks per run; exit 1 when one fails
   tracking_metrics.py report RUN [RUN ...]     the baseline report per run (markdown); exit 1 on an empty section
-
+  tracking_metrics.py path RUN [RUN ...]       path error, flown against planned at each planned time, one PATH line per run
+  tracking_metrics.py against BASE BEST        exit 0 when BEST halves BASE's position and orientation path error
+  tracking_metrics.py selftest [--nearest]     path error on known cases; --nearest forgives lag and fails
 RUN is a run folder, data/<label>/YYYYMMDD_HHMMSS. Checks and sources: docs/system/planner-and-gain.md.
 """
 import math
@@ -53,6 +55,12 @@ EDGE_RE = re.compile(r'Edge generation ([0-9.]+) us per state')
 ROOT_RE = re.compile(r'Sent root at planned time ([0-9.]+)')
 ROOT_MATCH_S = 0.5
 MESH_CONV = 2.0 / 65535.0
+MODEL_RE = re.compile(r'^\s*kino_model:\s*[\'"]?(\w+)', re.M)
+ON_TIME_M = 0.10
+ON_TIME_RAD = 0.10
+HALF = 0.5
+NEAREST_WINDOW_S = 0.5
+SELFTEST_EPS = 1e-6
 
 
 def bag_of(run):
@@ -424,11 +432,148 @@ def switches(runs):
     return 0
 
 
+def xyz(v):
+    return [v.x, v.y, v.z]
+
+
+class PlannedRun:
+    def __init__(self, run):
+        self.name = os.path.join(os.path.basename(os.path.dirname(os.path.abspath(run))), os.path.basename(os.path.abspath(run)))
+        with open(os.path.join(run, 'rosparams.yaml')) as f:
+            model = MODEL_RE.search(f.read())
+        self.model = model.group(1) if model else 'none'
+        self.paths = []
+        flown = {k: [] for k in ('t', 'pos', 'quat', 'vel', 'acc')}
+        with rosbag.Bag(bag_of(run)) as bag:
+            t_plan = topic_ending(bag, '/planned_states_out')
+            t_state = topic_ending(bag, '/estimation_manager/uav_state')
+            for topic, msg, _ in bag.read_messages(topics=[t for t in (t_plan, t_state) if t]):
+                if topic == t_state:
+                    flown['t'].append(msg.header.stamp.to_sec())
+                    flown['pos'].append(xyz(msg.pose.position))
+                    flown['quat'].append(xyz(msg.pose.orientation) + [msg.pose.orientation.w])
+                    flown['vel'].append(xyz(msg.velocity.linear))
+                    flown['acc'].append(xyz(msg.acceleration.linear))
+                else:
+                    self.paths.append({'t': np.array([s.to_sec() for s in msg.stamps]),
+                                       'pos': np.array([xyz(p) for p in msg.position]),
+                                       'quat': np.array([xyz(q) + [q.w] for q in msg.orientation]),
+                                       'vel': np.array([xyz(v) for v in msg.velocity]),
+                                       'acc': np.array([xyz(a) for a in msg.acceleration]),
+                                       'heading': np.array(msg.heading)})
+        self.flown = {k: np.array(v) for k, v in flown.items()}
+
+
+def flown_at(flown, times):
+    t = flown['t']
+    k = np.clip(np.searchsorted(t, times), 1, len(t) - 1)
+    f = np.clip((times - t[k - 1]) / (t[k] - t[k - 1]), 0.0, 1.0)[:, None]
+    out = {name: (1 - f) * flown[name][k - 1] + f * flown[name][k] for name in ('pos', 'vel', 'acc')}
+    a, b = flown['quat'][k - 1], flown['quat'][k]
+    b = np.where(np.sum(a * b, axis=1, keepdims=True) < 0.0, -b, b)
+    q = (1 - f) * a + f * b
+    out['quat'] = q / np.linalg.norm(q, axis=1, keepdims=True)
+    return out
+
+
+def nearest_times(path, flown):
+    times = []
+    for t, p in zip(path['t'], path['pos']):
+        near = np.nonzero(np.abs(flown['t'] - t) <= NEAREST_WINDOW_S)[0]
+        times.append(flown['t'][near[np.argmin(np.linalg.norm(flown['pos'][near] - p, axis=1))]])
+    return np.array(times)
+
+
+def path_errors(path, flown, nearest=False):
+    recorded = (path['t'] >= flown['t'][0]) & (path['t'] <= flown['t'][-1])
+    if not recorded.any():
+        return None
+    path = {k: v[recorded] for k, v in path.items()}
+    at = flown_at(flown, nearest_times(path, flown) if nearest else path['t'])
+    dot = np.clip(np.abs(np.sum(path['quat'] * at['quat'], axis=1)), 0.0, 1.0)
+    errors = {k: np.linalg.norm(path[k] - at[k], axis=1) for k in ('pos', 'vel', 'acc')}
+    errors['ori'] = 2.0 * np.arccos(dot)
+    errors['on_time'] = (errors['pos'] <= ON_TIME_M + LIMIT_EPS) & (errors['ori'] <= ON_TIME_RAD + LIMIT_EPS)
+    errors['speed'] = np.linalg.norm(path['vel'], axis=1)
+    return errors
+
+
+def path_summary(paths, flown, nearest=False):
+    errors = [e for e in (path_errors(p, flown, nearest) for p in paths) if e is not None]
+    if not errors:
+        return None
+    out = {k: float(np.mean([np.sqrt(np.mean(e[k] ** 2)) for e in errors])) for k in ('pos', 'ori', 'vel', 'acc')}
+    out['speed'] = float(np.mean(np.concatenate([e['speed'] for e in errors])))
+    out['on_time'] = 100.0 * float(np.mean(np.concatenate([e['on_time'] for e in errors])))
+    out['paths'] = len(errors)
+    return out
+
+
+def path_report(runs):
+    missing = []
+    for run in runs:
+        s = path_summary(run.paths, run.flown)
+        if s is None:
+            missing.append(run.name)
+            continue
+        print('%s: on-time share %.1f %% of planned points within %.2f m and %.2f rad' % (run.name, s['on_time'], ON_TIME_M, ON_TIME_RAD))
+        print('PATH model=%s pos=%.4f ori=%.4f vel=%.4f acc=%.4f speed=%.4f paths=%d' % (run.model, s['pos'], s['ori'], s['vel'], s['acc'], s['speed'], s['paths']))
+    if missing:
+        print('NOT RUN: no planned states in %s' % ', '.join(missing))
+        return 2
+    return 0
+
+
+def against(base, best):
+    a, b = path_summary(base.paths, base.flown), path_summary(best.paths, best.flown)
+    if a is None or b is None:
+        print('NOT RUN: no planned states in %s' % (base.name if a is None else best.name))
+        return 2
+    ratio = {k: b[k] / a[k] for k in ('pos', 'ori', 'vel', 'acc')}
+    ok = ratio['pos'] <= HALF and ratio['ori'] <= HALF and ratio['vel'] <= 1.0
+    print('%s model=%s against %s model=%s' % (best.name, best.model, base.name, base.model))
+    print('%s: ratios position %.3f, orientation %.3f (limit %.2f), velocity %.3f (limit 1), acceleration %.3f; on time %.1f %% against %.1f %%'
+          % ('PASS' if ok else 'FAIL', ratio['pos'], ratio['ori'], HALF, ratio['vel'], ratio['acc'], b['on_time'], a['on_time']))
+    return 0 if ok else 1
+
+
+def selftest(nearest):
+    def states(t, side=0.0, yaw=0.0):
+        n = len(t)
+        return {'t': t, 'pos': np.stack([t, np.full(n, side), np.full(n, 2.0)], axis=1),
+                'quat': np.tile([0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)], (n, 1)),
+                'vel': np.tile([1.0, 0.0, 0.0], (n, 1)), 'acc': np.zeros((n, 3))}
+    planned = states(10.0 + PLAN_SAMPLE_S * np.arange(1, 21))
+    flown_t = np.arange(8.0, 14.0, 0.01)
+    late = states(flown_t)
+    late['t'] = late['t'] + 0.1
+    ten_deg = math.radians(10.0)
+    cases = [('equal', states(flown_t), {'pos': 0.0, 'ori': 0.0, 'on_time': 100.0}),
+             ('0.1 s late at 1 m/s', late, {'pos': 0.10, 'ori': 0.0}),
+             ('0.2 m to the side', states(flown_t, side=0.2), {'pos': 0.20, 'ori': 0.0, 'on_time': 0.0}),
+             ('10 deg of yaw', states(flown_t, yaw=ten_deg), {'pos': 0.0, 'ori': ten_deg, 'on_time': 0.0})]
+    bad = 0
+    for name, flown, want in cases:
+        got = path_summary([planned], flown, nearest)
+        ok = all(abs(got[k] - v) <= SELFTEST_EPS for k, v in want.items())
+        bad += not ok
+        print('%s %s: %s (want %s)' % ('ok  ' if ok else 'FAIL', name, ', '.join('%s %.4f' % (k, got[k]) for k in want), ', '.join('%s %.4f' % kv for kv in want.items())))
+    print('selftest: %s' % ('FAIL' if bad else 'PASS'))
+    return 1 if bad else 0
+
+
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ('switches', 'report'):
+    mode, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
+    if mode == 'selftest':
+        sys.exit(selftest(rest == ['--nearest']))
+    if mode == 'path' and rest:
+        sys.exit(path_report([PlannedRun(r) for r in rest]))
+    if mode == 'against' and len(rest) == 2:
+        sys.exit(against(PlannedRun(rest[0]), PlannedRun(rest[1])))
+    if mode not in ('switches', 'report') or not rest:
         sys.exit(__doc__)
-    runs = [Run(r) for r in sys.argv[2:]]
-    sys.exit(switches(runs) if sys.argv[1] == 'switches' else report(runs))
+    runs = [Run(r) for r in rest]
+    sys.exit(switches(runs) if mode == 'switches' else report(runs))
 
 
 if __name__ == '__main__':
