@@ -62,7 +62,8 @@ nothing in the repo.
 | conf | what it runs |
 |------|--------------|
 | `aep_smoke.conf`, `nbvp_smoke.conf` | one short run, pipeline check |
-| `kaep_smoke.conf` | one short KAEP marginal run, kinodynamic planner and voxblox raycaster check |
+| `kaep_smoke.conf` | one short KAEP run at N 250/500/500 with one quadrotor model, kinodynamic planner and batched gain check |
+| `school_kaep_models.conf` | school, one full KAEP run per quadrotor model (`path/kino_model`) at N 250/500/500 |
 | `krh_nbvp_smoke.conf` | one short KRH-NBVP run, kinodynamic receding-horizon planner check |
 | `school_kaep.conf`, `school_krh_nbvp.conf` | school, 5 KAEP or KRH-NBVP runs at the 30 min limit, the RA-L Table IV school setting (the kinodynamic planners take N_max and N_termination from their yaml, 50 and 300) |
 | `kino_bench.conf` | the tracking bench (`KinoBench`): seeded kinodynamic edge sets flown through the planners' reference path west of the school, for `tracking_metrics.py` |

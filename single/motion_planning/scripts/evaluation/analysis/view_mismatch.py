@@ -13,7 +13,7 @@ import sys
 import numpy as np
 import yaml
 
-from tracking_metrics import PlannedRun, flown_at
+from tracking_metrics import PlannedRun, every_path, flown_at
 
 MAP_DEFAULT = ('00005', '00010')
 VOXEL_M = 0.2
@@ -121,7 +121,8 @@ class Viewer:
 
 def mismatch(a, b):
     both = len(np.intersect1d(a, b, assume_unique=True))
-    return 1.0 - both / (len(a) + len(b) - both)
+    either = len(a) + len(b) - both
+    return 1.0 - both / either if either else 0.0
 
 
 def heading_matrix(heading):
@@ -141,7 +142,8 @@ def main():
         sys.exit(__doc__)
     path = sys.argv[1]
     run = PlannedRun(path)
-    if not run.paths:
+    paths = every_path(run)
+    if not paths:
         print('NOT RUN: no planned states in %s' % run.name)
         sys.exit(2)
     with open(os.path.join(path, 'rosparams.yaml')) as f:
@@ -150,8 +152,8 @@ def main():
         box = yaml.safe_load(f)['gain_box']
     with open(os.path.join(path, 'voxblox_data.csv')) as f:
         saved = {row['MapName']: row['RosTime'] for row in csv.DictReader(f)}
-    stamps = np.concatenate([p['t'] for p in run.paths])
-    states = {k: np.concatenate([p[k] for p in run.paths]) for k in ('pos', 'quat', 'heading')}
+    stamps = np.concatenate([p['t'] for p in paths])
+    states = {k: np.concatenate([p[k] for p in paths]) for k in ('pos', 'quat', 'heading')}
     rows = {'floor, 2 cm shift': [], 'level': [], 'tilted': []}
     for name in sys.argv[2:] or [m for m in MAP_DEFAULT if m in saved]:
         view = Viewer(os.path.join(path, 'voxblox_maps', name + '.vxblx'), box)

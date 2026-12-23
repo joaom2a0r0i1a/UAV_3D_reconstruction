@@ -5,7 +5,7 @@
 ==========================================================
 [TIME] world -> school (grass_plane_school.world, spawn -22 0 0.5 0, uav_radius=1.5, AEP N=50/300, RH_NBVP N=50/300)
 [TIME] planner -> kaep
-[TIME] KAEP N_max=250 N_termination=500 N_min_nodes=500 kino_model=(yaml)
+[TIME] KAEP N_max=250 N_termination=500 N_min_nodes=500 kino_model=basic
 [TIME] PREFLIGHT OK, school / kaep
 [TIME] ===== SMOKE_KAEP START (target N=1 x 410s, early_stop=false, spec=SMOKE_KAEP:false:false:gpu:false:false) =====
        DRY: AEP_EARLY_STOP=false AEP_EARLY_STOP_GRACE=60.0 \

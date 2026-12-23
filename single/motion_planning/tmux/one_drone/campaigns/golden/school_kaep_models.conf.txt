@@ -1,0 +1,42 @@
+### DRY-RUN — editing temp copies in <TMPD>, no launches, no real writes ###
+==========================================================
+[TIME] CAMPAIGN school_kaep_models.conf: world=school planner=kaep N=1 T=1850s voxel=0.2m early_stop=true
+[TIME] conditions: 5  keep=multi_series_school_kaep_models
+==========================================================
+[TIME] world -> school (grass_plane_school.world, spawn -22 0 0.5 0, uav_radius=1.5, AEP N=50/300, RH_NBVP N=50/300)
+[TIME] planner -> kaep
+[TIME] KAEP N_max=250 N_termination=500 N_min_nodes=500 kino_model=basic
+[TIME] PREFLIGHT OK, school / kaep
+[TIME] ===== SCH_KAEP_BASIC START (target N=1 x 1850s, early_stop=true, spec=SCH_KAEP_BASIC:false:false:gpu:false:false) =====
+       DRY: AEP_EARLY_STOP=true AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "SCH_KAEP_BASIC" "1" "1850" "SCH_KAEP_BASIC:false:false:gpu:false:false"
+[TIME] KAEP N_max=250 N_termination=500 N_min_nodes=500 kino_model=mirror
+[TIME] PREFLIGHT OK, school / kaep
+[TIME] ===== SCH_KAEP_MIRROR START (target N=1 x 1850s, early_stop=true, spec=SCH_KAEP_MIRROR:false:false:gpu:false:false) =====
+       DRY: AEP_EARLY_STOP=true AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "SCH_KAEP_MIRROR" "1" "1850" "SCH_KAEP_MIRROR:false:false:gpu:false:false"
+[TIME] KAEP N_max=250 N_termination=500 N_min_nodes=500 kino_model=swift
+[TIME] PREFLIGHT OK, school / kaep
+[TIME] ===== SCH_KAEP_SWIFT START (target N=1 x 1850s, early_stop=true, spec=SCH_KAEP_SWIFT:false:false:gpu:false:false) =====
+       DRY: AEP_EARLY_STOP=true AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "SCH_KAEP_SWIFT" "1" "1850" "SCH_KAEP_SWIFT:false:false:gpu:false:false"
+[TIME] KAEP N_max=250 N_termination=500 N_min_nodes=500 kino_model=sprint
+[TIME] PREFLIGHT OK, school / kaep
+[TIME] ===== SCH_KAEP_SPRINT START (target N=1 x 1850s, early_stop=true, spec=SCH_KAEP_SPRINT:false:false:gpu:false:false) =====
+       DRY: AEP_EARLY_STOP=true AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "SCH_KAEP_SPRINT" "1" "1850" "SCH_KAEP_SPRINT:false:false:gpu:false:false"
+[TIME] KAEP N_max=250 N_termination=500 N_min_nodes=500 kino_model=full
+[TIME] PREFLIGHT OK, school / kaep
+[TIME] ===== SCH_KAEP_FULL START (target N=1 x 1850s, early_stop=true, spec=SCH_KAEP_FULL:false:false:gpu:false:false) =====
+       DRY: AEP_EARLY_STOP=true AEP_EARLY_STOP_GRACE=60.0 \
+            supervise "SCH_KAEP_FULL" "1" "1850" "SCH_KAEP_FULL:false:false:gpu:false:false"
+[TIME] === EVAL stage-1 per label (school GT=school eval_mode=gt evaluate=true evaluate_volume=false) ===
+       DRY: eval stage-1 SCH_KAEP_BASIC (target_directory=data/SCH_KAEP_BASIC gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-1 SCH_KAEP_MIRROR (target_directory=data/SCH_KAEP_MIRROR gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-1 SCH_KAEP_SWIFT (target_directory=data/SCH_KAEP_SWIFT gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-1 SCH_KAEP_SPRINT (target_directory=data/SCH_KAEP_SPRINT gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-1 SCH_KAEP_FULL (target_directory=data/SCH_KAEP_FULL gt=$(rospack find uav_gazebo_environments)/ground_truth/school.ply cfg=school eval_mode=gt evaluate=true evaluate_volume=false)
+       DRY: eval stage-2 multi_series series_labels=SCH_KAEP_BASIC,SCH_KAEP_MIRROR,SCH_KAEP_SWIFT,SCH_KAEP_SPRINT,SCH_KAEP_FULL eval_mode=gt evaluate=true evaluate_volume=false -> mv multi_series_evaluation -> multi_series_school_kaep_models
+
+### DRY-RUN diffs (temp copies vs repo) ###
+[TIME] === CAMPAIGN DONE — summary at <TMPD>/DECISION_SUMMARY_SCHOOL_KAEP_MODELS.txt ===
