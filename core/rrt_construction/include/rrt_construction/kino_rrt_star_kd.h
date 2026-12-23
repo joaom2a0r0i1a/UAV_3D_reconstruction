@@ -153,11 +153,8 @@ class kino_rrt_star {
 
     void steer_trajectory_angular(Trajectory* fromTrajectory, double target_heading, double max_heading_velocity, double max_heading_acceleration, Trajectory* toChangeTrajectory);
 
-    /// True at a position that already rules the edge out.
-    using StopFn = std::function<bool(const Eigen::Vector3d&)>;
-
-    /// The positions of steer_trajectory_linear's edge, without building it; empty when one of them stops it.
-    const std::vector<Eigen::Vector3d>& edgePositions(const Trajectory* fromTrajectory, double max_horizontal_velocity, double max_vertical_velocity, Eigen::Vector3d accel, double duration = kDefaultEdgeDuration, const StopFn& stops = nullptr);
+    /// Checks steer_trajectory_linear's edge without building it, up to its first forbidden state; end is the last state reached.
+    bool isEdgeCollisionFree(const Trajectory* fromTrajectory, double max_horizontal_velocity, double max_vertical_velocity, Eigen::Vector3d accel, double duration, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges, Eigen::Vector3d& end);
 
     static double wrapAngle(double angle);
 
@@ -168,11 +165,6 @@ class kino_rrt_star {
     void repropagate(const Trajectory* trajectory, Trajectory* newParent, double max_horizontal_velocity, double max_vertical_velocity, double max_heading_velocity, double max_heading_acceleration, std::unique_ptr<Trajectory>& newTrajectory);
 
     static bool areStatesCollisionFree(const Trajectory* trajectory, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges);
-
-    static bool arePositionsCollisionFree(const Trajectory* parent, const std::vector<Eigen::Vector3d>& positions, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges);
-
-    /// Stops an edge at the first position arePositionsCollisionFree refuses; an edge that escapes a wall is never stopped.
-    static StopFn stopsEdge(const Trajectory* parent, const DistanceFn& distance_at, double uav_radius, bool optimistic_edges);
 
     static TimedReference buildReference(const TimedReference& sent, double now, const std::vector<Eigen::Vector4d>& newBranch, int spliceIndex);
 
@@ -200,7 +192,6 @@ class kino_rrt_star {
     double max_snap_ = std::numeric_limits<double>::infinity();
     double edge_time_us_ = 0.0;
     long edge_states_ = 0;
-    std::vector<Eigen::Vector3d> edge_positions_;
 };
 
 #endif

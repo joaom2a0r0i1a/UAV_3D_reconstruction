@@ -10,10 +10,6 @@ constexpr int kBoxedInRejects = 300;
 constexpr int kTriesPerEdge = 100;
 constexpr int kBoxedInTriesPerEdge = 10;
 
-int maxTries(const kino_rrt_star::Trajectory* parent, int edges) {
-    return edges * (parent->rejects_in_a_row < kBoxedInRejects ? kTriesPerEdge : kBoxedInTriesPerEdge);
-}
-
 }
 
 KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
@@ -183,10 +179,15 @@ bool KAEP::isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) cons
     return planner_helpers::isTrajectoryCollisionFree(voxblox_server_, trajectory, uav_radius, optimistic_edges_);
 }
 
-bool KAEP::canBrake(kino_rrt_star::Trajectory* trajectory) {
-    const Eigen::Vector3d accel = -trajectory->TrajectoryPoints.back()->velocity / edge_duration_;
-    const std::vector<Eigen::Vector3d>& positions = KinoRRTStar.edgePositions(trajectory, max_horizontal_velocity, max_vertical_velocity, accel, edge_duration_);
-    return planner_helpers::isEdgeCollisionFree(voxblox_server_, trajectory, positions, uav_radius, optimistic_edges_);
+bool KAEP::isEdgeCollisionFree(const kino_rrt_star::Trajectory* parent, const Eigen::Vector3d& accel, Eigen::Vector3d& end) {
+    const kino_rrt_star::DistanceFn distance_at = planner_helpers::distanceIn(voxblox_server_);
+    double end_distance = 0.0;
+    return KinoRRTStar.isEdgeCollisionFree(parent, max_horizontal_velocity, max_vertical_velocity, accel, edge_duration_, distance_at, uav_radius, optimistic_edges_, end) && distance_at(end, &end_distance);
+}
+
+bool KAEP::canBrake(const kino_rrt_star::Trajectory* trajectory) {
+    Eigen::Vector3d end;
+    return isEdgeCollisionFree(trajectory, -trajectory->TrajectoryPoints.back()->velocity / edge_duration_, end);
 }
 
 double KAEP::knownRoom(const Eigen::Vector3d& position) const {
@@ -317,6 +318,45 @@ void KAEP::planStep() {
     }
 }
 
+std::vector<kino_rrt_star::Trajectory*> KAEP::expandTreeTrajectory(kino_rrt_star::Trajectory* root_ptr, int accel_iterations) {
+    const ros::WallTime growth_t0 = ros::WallTime::now();
+    Eigen::Vector3d rand_point;
+    KinoRRTStar.computeSamplingDimensions(bounded_radius, rand_point);
+    rand_point += root_ptr->TrajectoryPoints.front()->point.head(3);
+
+    kino_rrt_star::Trajectory* nearest_trajectory = nullptr;
+    KinoRRTStar.findNearestKD(rand_point, nearest_trajectory);
+
+    std::vector<kino_rrt_star::Trajectory*> added;
+    int accel_tries = 0;
+    const int max_tries = accel_iterations * (nearest_trajectory->rejects_in_a_row < kBoxedInRejects ? kTriesPerEdge : kBoxedInTriesPerEdge);
+    while ((int)added.size() < accel_iterations && accel_tries < max_tries) {
+        accel_tries++;
+        Eigen::Vector3d accel;
+        KinoRRTStar.computeAccelerationSampling(max_accel, accel);
+
+        // Collision Check
+        Eigen::Vector3d end;
+        if (!isEdgeCollisionFree(nearest_trajectory, accel, end)) {
+            collision_id_counter_++;
+            continue;
+        }
+        if (end[0] > max_x || end[0] < min_x || end[1] < min_y || end[1] > max_y || end[2] < min_z || end[2] > max_z) {
+            collision_id_counter_++;
+            break;
+        }
+
+        std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory = std::make_unique<kino_rrt_star::Trajectory>();
+        KinoRRTStar.steer_trajectory_linear(nearest_trajectory, max_horizontal_velocity, max_vertical_velocity, accel, new_trajectory, edge_duration_);
+        segment_evaluator.computeCostTwo(new_trajectory.get());
+        visualize_node(new_trajectory->TrajectoryPoints.back()->point, node_size, ns);
+        added.push_back(KinoRRTStar.addKDTreeTrajectory(std::move(new_trajectory)));
+    }
+    nearest_trajectory->rejects_in_a_row = added.empty() ? nearest_trajectory->rejects_in_a_row + accel_tries : 0;
+    generation_time_ += ros::WallTime::now() - growth_t0;
+    return added;
+}
+
 void KAEP::localPlanner() {
     best_score_ = 0;
     kino_rrt_star::Trajectory* best_trajectory = nullptr;
@@ -361,52 +401,70 @@ void KAEP::localPlanner() {
     clearMarkers();
     visualize_node(root_ptr->TrajectoryPoints.back()->point, 2 * node_size, ns);
 
-    int j = 1;
-    collision_id_counter_ = 0;
-    int expanded_num_nodes = 0;
-    ros::WallTime plan_start_ = ros::WallTime::now();
-    const bool moving_root = !reset_velocity && root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
-
     flat_map_ = segment_evaluator.flattenMap(map_origin_, map_dim_);
     segment_evaluator.cacheMapOnGPU(flat_map_, map_origin_, map_dim_);
 
-    std::vector<kino_rrt_star::Trajectory*> pending;
-    auto scorePending = [&](bool cache_nodes) {
-        evaluateGains(pending);
-        for (kino_rrt_star::Trajectory* trajectory : pending) {
-            segment_evaluator.computeCostTwo(trajectory);
+    auto scoreTrajectories = [&](const std::vector<kino_rrt_star::Trajectory*>& trajectories) {
+        evaluateGains(trajectories);
+        for (kino_rrt_star::Trajectory* trajectory : trajectories) {
             segment_evaluator.computeScore(trajectory, lambda, lambda2);
             if (trajectory->score > best_score_ && canBrake(trajectory)) {
                 best_score_ = trajectory->score;
                 best_trajectory = trajectory;
             }
-            ROS_INFO("[KAEP]: %s: %f", cache_nodes ? "Best Score" : "Best Score BB", trajectory->score);
-            if (cache_nodes && trajectory->gain >= 0.5) {
-                cacheNode(trajectory);
-            }
             visualize_trajectory(trajectory, ns);
         }
-        pending.clear();
+    };
+
+    // Reuse Previous Best Branch
+    const ros::WallTime branch_t0 = ros::WallTime::now();
+    std::vector<kino_rrt_star::Trajectory*> branch_candidates;
+    for (size_t i = 2; i < best_branch.size(); ++i) {
+        kino_rrt_star::Trajectory* nearest_trajectory_best = nullptr;
+        KinoRRTStar.findNearestKD(best_branch[i]->TrajectoryPoints.back()->point.head(3), nearest_trajectory_best);
+
+        std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory_best;
+        KinoRRTStar.repropagate(best_branch[i].get(), nearest_trajectory_best, max_horizontal_velocity, max_vertical_velocity, max_heading_velocity, max_heading_accel, new_trajectory_best);
+        if (!isTrajectoryCollisionFree(new_trajectory_best.get())) {
+            continue;
+        }
+        visualize_node(new_trajectory_best->TrajectoryPoints.back()->point, node_size, ns);
+        segment_evaluator.computeCostTwo(new_trajectory_best.get());
+        branch_candidates.push_back(KinoRRTStar.addKDTreeTrajectory(std::move(new_trajectory_best)));
+    }
+    generation_time_ += ros::WallTime::now() - branch_t0;
+    scoreTrajectories(branch_candidates);
+    best_branch.clear();
+
+    // Batched RRT Expansion
+    int j = 1 + branch_candidates.size();
+    collision_id_counter_ = 0;
+    ros::WallTime plan_start_ = ros::WallTime::now();
+    const bool moving_root = !reset_velocity && root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
+    auto rootLost = [&] {
+        uav_state_queue_.callAvailable(ros::WallDuration(0.0));
+        const double now = ros::Time::now().toSec();
+        const bool no_edge = j == 1 && (collision_id_counter_ >= kMaxRootRejects || timeline_.timeToRoot(now) <= 0.0);
+        return moving_root && (no_edge || timeline_.stoppedAtEnd(now, velocity.norm()));
+    };
+    auto stuck = [&] {
+        const double plan_elapsed = (ros::WallTime::now() - plan_start_).toSec();
+        return recovery_enabled_ && !moving_root && ((plan_elapsed > recovery_boxed_deadline_ && j < recovery_min_tree_) || plan_elapsed > recovery_timeout_);
     };
 
     while (j < N_max || best_score_ <= g_zero) {
-        uav_state_queue_.callAvailable(ros::WallDuration(0.0));
-        const bool no_edge = j == 1 && (collision_id_counter_ >= kMaxRootRejects || timeline_.timeToRoot(ros::Time::now().toSec()) <= 0.0);
-        if (moving_root && (no_edge || timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm()))) {
-            ROS_WARN("[KAEP]: %s after %.1fs (tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", (ros::WallTime::now() - plan_start_).toSec(), j, root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, root_ptr->TrajectoryPoints.back()->point.head<3>()));
-            scorePending(true);
+        const double plan_elapsed = (ros::WallTime::now() - plan_start_).toSec();
+        if (rootLost()) {
+            ROS_WARN("[KAEP]: %s after %.1fs (tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the tree from rest", j == 1 ? "No edge from the moving root" : "UAV stopped at the sent reference end", plan_elapsed, j, root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, root_ptr->TrajectoryPoints.back()->point.head<3>()));
+            cacheHighGainNodes();
             reset_velocity = true;
             restart_from_rest_ = true;
-            best_branch.clear();
             publishStatus("rebuild from rest");
             return;
         }
 
         // Backtrack When Stuck
-        const double plan_elapsed = (ros::WallTime::now() - plan_start_).toSec();
-        const bool boxed_in  = plan_elapsed > recovery_boxed_deadline_ && j < recovery_min_tree_;
-        const bool timed_out = plan_elapsed > recovery_timeout_;
-        if (recovery_enabled_ && !moving_root && (boxed_in || timed_out)) {
+        if (stuck()) {
             if (!executed_path_.empty()) {
                 executed_path_.pop_back();
             }
@@ -416,9 +474,8 @@ void KAEP::localPlanner() {
                 double root_distance = -1.0;
                 const bool root_known = voxblox_server_.getEsdfMapPtr() && voxblox_server_.getEsdfMapPtr()->getDistanceAtPosition(root_ptr->TrajectoryPoints.back()->point.head<3>(), &root_distance);
                 ROS_WARN("[KAEP]: Backtracking (%s after %.1fs, tree=%d) -> executed node %zu; root speed %.2f m/s, root distance %s%.2f m",
-                         boxed_in ? "boxed-in" : "timeout", plan_elapsed, j, executed_path_.size(), root_ptr->TrajectoryPoints.back()->velocity.norm(), root_known ? "" : "unknown ", root_distance);
-                scorePending(true);
-                best_branch.clear();
+                         j < recovery_min_tree_ ? "boxed-in" : "timeout", plan_elapsed, j, executed_path_.size(), root_ptr->TrajectoryPoints.back()->velocity.norm(), root_known ? "" : "unknown ", root_distance);
+                cacheHighGainNodes();
                 publishStatus("backtrack");
                 return;
             }
@@ -429,106 +486,29 @@ void KAEP::localPlanner() {
             collision_id_counter_ = 0;
         }
 
-        // Add previous best branch
-        const ros::WallTime branch_t0 = ros::WallTime::now();
-        for (size_t i = 2; i < best_branch.size(); ++i) {
-            const Eigen::Vector4d& node_position = best_branch[i]->TrajectoryPoints.back()->point;
-
-            kino_rrt_star::Trajectory* nearest_trajectory_best = nullptr;
-            KinoRRTStar.findNearestKD(node_position.head(3), nearest_trajectory_best);
-
-            std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory_best_owned;
-            KinoRRTStar.repropagate(best_branch[i].get(), nearest_trajectory_best, max_horizontal_velocity, max_vertical_velocity, max_heading_velocity, max_heading_accel, new_trajectory_best_owned);
-            kino_rrt_star::Trajectory* new_trajectory_best = new_trajectory_best_owned.get();
-            if (!isTrajectoryCollisionFree(new_trajectory_best)) {
-                continue;
-            }
-            visualize_node(new_trajectory_best->TrajectoryPoints.back()->point, node_size, ns);
-            pending.push_back(KinoRRTStar.addKDTreeTrajectory(std::move(new_trajectory_best_owned)));
-
-            ++j;
+        const int batch_end = j < N_max ? N_max : N_termination;
+        std::vector<kino_rrt_star::Trajectory*> batch;
+        while (j < batch_end && !rootLost() && !stuck()) {
+            const std::vector<kino_rrt_star::Trajectory*> added = expandTreeTrajectory(root_ptr, max_accel_iterations);
+            batch.insert(batch.end(), added.begin(), added.end());
+            j += !added.empty();
         }
-        generation_time_ += ros::WallTime::now() - branch_t0;
-        if (!best_branch.empty()) {
-            scorePending(false);
-        }
+        scoreTrajectories(batch);
 
-        if (j >= N_max && best_score_ > g_zero) {
-            break;
-        }
-
-        best_branch.clear();
-
-        const ros::WallTime growth_t0 = ros::WallTime::now();
-        Eigen::Vector3d rand_point;
-        KinoRRTStar.computeSamplingDimensions(bounded_radius, rand_point);
-        rand_point += root_ptr->TrajectoryPoints.front()->point.head(3);
-
-        kino_rrt_star::Trajectory* nearest_trajectory = nullptr;
-        KinoRRTStar.findNearestKD(rand_point, nearest_trajectory);
-
-        int accel_iteration = 0;
-        int accel_tries = 0;
-        const int max_tries = maxTries(nearest_trajectory, max_accel_iterations);
-        const kino_rrt_star::StopFn stops = planner_helpers::stopsEdge(voxblox_server_, nearest_trajectory, uav_radius, optimistic_edges_);
-        while (accel_iteration < max_accel_iterations && accel_tries < max_tries) {
-            accel_tries++;
-            Eigen::Vector3d accel;
-            KinoRRTStar.computeAccelerationSampling(max_accel, accel);
-
-            const std::vector<Eigen::Vector3d>& positions = KinoRRTStar.edgePositions(nearest_trajectory, max_horizontal_velocity, max_vertical_velocity, accel, edge_duration_, stops);
-            if (positions.empty()) {
-                collision_id_counter_++;
-                continue;
-            }
-            const Eigen::Vector3d& end = positions.back();
-            if (end[0] > max_x || end[0] < min_x || end[1] < min_y || end[1] > max_y || end[2] < min_z || end[2] > max_z) {
-                collision_id_counter_++;
-                break;
-            }
-
-            // Collision Check
-            if (!planner_helpers::isEdgeCollisionFree(voxblox_server_, nearest_trajectory, positions, uav_radius, optimistic_edges_)) {
-                collision_id_counter_++;
-                continue;
-            }
-
-            std::unique_ptr<kino_rrt_star::Trajectory> new_trajectory = std::make_unique<kino_rrt_star::Trajectory>();
-            KinoRRTStar.steer_trajectory_linear(nearest_trajectory, max_horizontal_velocity, max_vertical_velocity, accel, new_trajectory, edge_duration_);
-
-            visualize_node(new_trajectory->TrajectoryPoints.back()->point, node_size, ns);
-            ++accel_iteration;
-            pending.push_back(KinoRRTStar.addKDTreeTrajectory(std::move(new_trajectory)));
-        }
-        nearest_trajectory->rejects_in_a_row = accel_iteration > 0 ? 0 : nearest_trajectory->rejects_in_a_row + accel_tries;
-        generation_time_ += ros::WallTime::now() - growth_t0;
-
-        if (accel_iteration == 0) {
-            continue;
-        }
-
-        expanded_num_nodes += accel_iteration;
-
-        if (j > N_termination) {
+        // Switch to Global Planner
+        if (j >= N_termination && best_score_ <= g_zero) {
+            cacheHighGainNodes();
             ROS_INFO("[KAEP]: Going to Global Planning");
-            scorePending(true);
             KinoRRTStar.clearKDTree();
-            best_branch.clear();
             clearMarkers();
-            best_trajectory = nullptr;
             goto_global_planning = true;
             return;
         }
-
-        ++j;
-        if (j >= N_max) {
-            scorePending(true);
-        }
     }
+    cacheHighGainNodes();
 
     ROS_INFO("[KAEP]: Final Best Score: %f", best_score_);
     ROS_INFO("[KAEP]: Node Iterations: %d", j);
-    ROS_INFO("[KAEP]: Full Node Iterations: %d", expanded_num_nodes);
 
     if (best_trajectory) {
         reset_velocity = false;
@@ -561,26 +541,14 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
 
     ROS_INFO("[KAEP]: Start Expanding Global");
 
-    goals_tree.clearKDTreePoints();
-    for (const Eigen::Vector3d& frontier : GlobalFrontiers) {
-        goals_tree.addKDTreePoint(frontier);
-    }
-
     flat_map_ = segment_evaluator.flattenMap(map_origin_, map_dim_);
     segment_evaluator.cacheMapOnGPU(flat_map_, map_origin_, map_dim_);
 
     std::vector<kino_rrt_star::Trajectory*> all_global_goals;
-    std::vector<kino_rrt_star::Trajectory*> goal_candidates;
-    auto scoreGoalCandidates = [&]() {
-        evaluateGains(goal_candidates);
-        for (kino_rrt_star::Trajectory* candidate : goal_candidates) {
-            if (candidate->gain >= 0.1 && canBrake(candidate)) {
-                segment_evaluator.computeSingleScore(candidate, global_lambda, global_lambda2);
-                all_global_goals.push_back(candidate);
-            }
-        }
-        goal_candidates.clear();
-    };
+
+    // Frontier KD Tree
+    goals_tree.clearKDTreePoints();
+    goals_tree.initializeKDTreeWithPoints(GlobalFrontiers);
 
     std::unique_ptr<kino_rrt_star::Trajectory> global_root;
 
@@ -608,11 +576,21 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
     int m = 0;
     ros::WallTime gplan_start_ = ros::WallTime::now();
     const bool moving_root = !reset_velocity && global_root_ptr->TrajectoryPoints.back()->velocity.norm() > 0.0;
-    while (m < N_min_nodes || all_global_goals.size() <= 0) {
+    auto rootLost = [&] {
         uav_state_queue_.callAvailable(ros::WallDuration(0.0));
-        const bool no_edge = m == 0 && (collision_id_counter_ >= kMaxRootRejects || timeline_.timeToRoot(ros::Time::now().toSec()) <= 0.0);
-        if (moving_root && (no_edge || timeline_.stoppedAtEnd(ros::Time::now().toSec(), velocity.norm()))) {
-            ROS_WARN("[KAEP]: %s after %.1fs (global tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the global tree from rest", no_edge ? "No edge from the moving root" : "UAV stopped at the sent reference end", (ros::WallTime::now() - gplan_start_).toSec(), m, global_root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, global_root_ptr->TrajectoryPoints.back()->point.head<3>()));
+        const double now = ros::Time::now().toSec();
+        const bool no_edge = m == 0 && (collision_id_counter_ >= kMaxRootRejects || timeline_.timeToRoot(now) <= 0.0);
+        return moving_root && (no_edge || timeline_.stoppedAtEnd(now, velocity.norm()));
+    };
+    auto stuck = [&] {
+        const double gplan_elapsed = (ros::WallTime::now() - gplan_start_).toSec();
+        return recovery_enabled_ && !moving_root && ((gplan_elapsed > recovery_boxed_deadline_ && m < recovery_min_tree_) || gplan_elapsed > recovery_timeout_);
+    };
+
+    while (m < N_min_nodes || all_global_goals.empty()) {
+        const double gplan_elapsed = (ros::WallTime::now() - gplan_start_).toSec();
+        if (rootLost()) {
+            ROS_WARN("[KAEP]: %s after %.1fs (global tree=%d, root speed %.2f m/s, root distance %.2f m); rebuilding the global tree from rest", m == 0 ? "No edge from the moving root" : "UAV stopped at the sent reference end", gplan_elapsed, m,global_root_ptr->TrajectoryPoints.back()->velocity.norm(), planner_helpers::getMapDistance(voxblox_server_, global_root_ptr->TrajectoryPoints.back()->point.head<3>()));
             reset_velocity = true;
             restart_from_rest_ = true;
             publishStatus("rebuild from rest");
@@ -620,10 +598,7 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
         }
 
         // Backtrack When Stuck
-        const double gplan_elapsed = (ros::WallTime::now() - gplan_start_).toSec();
-        const bool g_boxed = gplan_elapsed > recovery_boxed_deadline_ && m < recovery_min_tree_;
-        const bool g_timed = gplan_elapsed > recovery_timeout_;
-        if (recovery_enabled_ && !moving_root && (g_boxed || g_timed)) {
+        if (stuck()) {
             for (size_t f = 0; f < GlobalFrontiers.size(); ++f) {
                 ROS_WARN("[KAEP]: Global frontier %zu/%zu at [%.2f, %.2f, %.2f] unreached after %.1fs", f + 1, GlobalFrontiers.size(), GlobalFrontiers[f][0], GlobalFrontiers[f][1], GlobalFrontiers[f][2], gplan_elapsed);
             }
@@ -634,7 +609,7 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
                 retreating_ = true;
                 reset_velocity = true;
                 ROS_WARN("[KAEP]: Global Backtracking (%s after %.1fs, tree=%d) -> executed node %zu",
-                         g_boxed ? "boxed-in" : "timeout", gplan_elapsed, m, executed_path_.size());
+                         m < recovery_min_tree_ ? "boxed-in" : "timeout", gplan_elapsed, m, executed_path_.size());
                 publishStatus("backtrack");
                 return;
             }
@@ -644,65 +619,26 @@ void KAEP::globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, ki
             gplan_start_ = ros::WallTime::now();
             collision_id_counter_ = 0;
         }
-        const ros::WallTime growth_t0 = ros::WallTime::now();
-        Eigen::Vector3d global_rand_point;
-        KinoRRTStar.computeSamplingDimensions(bounded_radius, global_rand_point);
-        global_rand_point += global_root_ptr->TrajectoryPoints.front()->point.head(3);
 
-        kino_rrt_star::Trajectory* global_nearest_trajectory = nullptr;
-        KinoRRTStar.findNearestKD(global_rand_point, global_nearest_trajectory);
-
-        int accel_iteration = 0;
-        int accel_tries = 0;
-        const int max_tries = maxTries(global_nearest_trajectory, global_max_accel_iterations);
-        const kino_rrt_star::StopFn stops = planner_helpers::stopsEdge(voxblox_server_, global_nearest_trajectory, uav_radius, optimistic_edges_);
-        while (accel_iteration < global_max_accel_iterations && accel_tries < max_tries) {
-            accel_tries++;
-            Eigen::Vector3d accel;
-            KinoRRTStar.computeAccelerationSampling(max_accel, accel);
-
-            const std::vector<Eigen::Vector3d>& positions = KinoRRTStar.edgePositions(global_nearest_trajectory, max_horizontal_velocity, max_vertical_velocity, accel, edge_duration_, stops);
-            if (positions.empty()) {
-                collision_id_counter_++;
-                continue;
+        std::vector<kino_rrt_star::Trajectory*> goal_candidates;
+        while ((m < N_min_nodes || goal_candidates.empty()) && !rootLost() && !stuck()) {
+            const std::vector<kino_rrt_star::Trajectory*> added = expandTreeTrajectory(global_root_ptr, global_max_accel_iterations);
+            for (kino_rrt_star::Trajectory* trajectory : added) {
+                visualize_trajectory(trajectory, ns);
+                if (getGlobalGoal(trajectory)) {
+                    goal_candidates.push_back(trajectory);
+                }
             }
-            const Eigen::Vector3d& end = positions.back();
-            if (end[0] > max_x || end[0] < min_x || end[1] < min_y || end[1] > max_y || end[2] < min_z || end[2] > max_z) {
-                collision_id_counter_++;
-                break;
-            }
-
-            // Collision Check
-            if (!planner_helpers::isEdgeCollisionFree(voxblox_server_, global_nearest_trajectory, positions, uav_radius, optimistic_edges_)) {
-                collision_id_counter_++;
-                continue;
-            }
-
-            std::unique_ptr<kino_rrt_star::Trajectory> global_new_trajectory = std::make_unique<kino_rrt_star::Trajectory>();
-            KinoRRTStar.steer_trajectory_linear(global_nearest_trajectory, max_horizontal_velocity, max_vertical_velocity, accel, global_new_trajectory, edge_duration_);
-
-            visualize_node(global_new_trajectory->TrajectoryPoints.back()->point, node_size, ns);
-            ++accel_iteration;
-
-            segment_evaluator.computeCostTwo(global_new_trajectory.get());
-
-            kino_rrt_star::Trajectory* added_global = KinoRRTStar.addKDTreeTrajectory(std::move(global_new_trajectory));
-            visualize_trajectory(added_global, ns);
-
-            if (nearGlobalGoal(added_global)) {
-                goal_candidates.push_back(added_global);
-            }
-        }
-        global_nearest_trajectory->rejects_in_a_row = accel_iteration > 0 ? 0 : global_nearest_trajectory->rejects_in_a_row + accel_tries;
-        generation_time_ += ros::WallTime::now() - growth_t0;
-
-        if (accel_iteration == 0) {
-            continue;
+            m += !added.empty();
         }
 
-        ++m;
-        if (m >= N_min_nodes) {
-            scoreGoalCandidates();
+        // Qualify and Score Goals
+        evaluateGains(goal_candidates);
+        for (kino_rrt_star::Trajectory* goal : goal_candidates) {
+            if (goal->gain >= 0.1 && canBrake(goal)) {
+                segment_evaluator.computeSingleScore(goal, global_lambda, global_lambda2);
+                all_global_goals.push_back(goal);
+            }
         }
     }
 
@@ -730,7 +666,7 @@ void KAEP::getGlobalFrontiers(std::vector<Eigen::Vector3d>& GlobalFrontiers) {
     }
 }
 
-bool KAEP::nearGlobalGoal(const kino_rrt_star::Trajectory* trajectory) {
+bool KAEP::getGlobalGoal(const kino_rrt_star::Trajectory* trajectory) {
     Eigen::Vector3d nearest_goal;
     goals_tree.findNearestKDPoint(trajectory->TrajectoryPoints.back()->point.head(3), nearest_goal);
     return (nearest_goal - trajectory->TrajectoryPoints.back()->point.head(3)).norm() < tolerance;
@@ -764,6 +700,17 @@ void KAEP::getBestGlobalTrajectory(const std::vector<kino_rrt_star::Trajectory*>
     evaluateGains({best_global_trajectory});
 
     visualize_best_trajectory(best_global_trajectory, ns);
+}
+
+void KAEP::cacheHighGainNodes() {
+    size_t cached = 0;
+    for (const auto& trajectory : KinoRRTStar.trajectories()) {
+        if (trajectory->parent && trajectory->gain >= 0.5) {
+            cacheNode(trajectory.get());
+            ++cached;
+        }
+    }
+    ROS_INFO("[KAEP]: Cached %zu of %zu tree nodes", cached, KinoRRTStar.trajectories().size());
 }
 
 void KAEP::cacheNode(kino_rrt_star::Trajectory* trajectory) {

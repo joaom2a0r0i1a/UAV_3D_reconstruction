@@ -486,7 +486,7 @@ void caseK12(const ka::Limits& limits) {
     const double reach = std::min(3.0, 1.5 * limits.max_horizontal_velocity);
     std::uniform_real_distribution<double> side(-reach, reach);
     double worst = 0.0;
-    int accepted = 0, rejected = 0, different = 0, stopped = 0;
+    int accepted = 0, rejected = 0, different = 0;
     for (int i = 0; i < 2000; ++i) {
         const auto parent = ka::makeRoot(Eigen::Vector4d(0, 0, 2, 0), sampleVelocity(gen, limits.max_horizontal_velocity), 0.0);
         const Eigen::Vector3d obstacle(side(gen), side(gen), 2.0 + side(gen));
@@ -494,26 +494,21 @@ void caseK12(const ka::Limits& limits) {
             *distance = (p - obstacle).norm();
             return p.x() < 2.5;
         };
-        const Eigen::Vector3d asked = sampleAccel(gen, limits.a_max);
-        Eigen::Vector3d accel = asked;
-        const std::vector<Eigen::Vector3d>& positions = lib.edgePositions(parent.get(), limits.max_horizontal_velocity, limits.max_vertical_velocity, accel, 2.0);
+        Eigen::Vector3d accel = sampleAccel(gen, limits.a_max);
+        const bool optimistic = i % 2 == 0;
+        Eigen::Vector3d end;
+        const bool is_free = lib.isEdgeCollisionFree(parent.get(), limits.max_horizontal_velocity, limits.max_vertical_velocity, accel, 2.0, distance_at, 1.0, optimistic, end);
         auto edge = std::make_unique<ka::Traj>();
         lib.steer_trajectory_linear(parent.get(), limits.max_horizontal_velocity, limits.max_vertical_velocity, accel, edge, 2.0);
-        for (size_t k = 0; k < positions.size(); ++k) {
-            worst = std::max(worst, (positions[k] - edge->TrajectoryPoints[k]->point.head<3>()).norm());
+        different += is_free != kino_rrt_star::areStatesCollisionFree(edge.get(), distance_at, 1.0, optimistic);
+        if (is_free) {
+            worst = std::max(worst, (end - edge->TrajectoryPoints.back()->point.head<3>()).norm());
         }
-        const bool optimistic = i % 2 == 0;
-        const bool is_free = kino_rrt_star::arePositionsCollisionFree(parent.get(), positions, distance_at, 1.0, optimistic);
-        different += positions.size() != edge->TrajectoryPoints.size() || is_free != kino_rrt_star::areStatesCollisionFree(edge.get(), distance_at, 1.0, optimistic);
         (is_free ? accepted : rejected)++;
-        const auto stops = kino_rrt_star::stopsEdge(parent.get(), distance_at, 1.0, optimistic);
-        const std::vector<Eigen::Vector3d>& reached = lib.edgePositions(parent.get(), limits.max_horizontal_velocity, limits.max_vertical_velocity, asked, 2.0, stops);
-        different += reached.empty() ? is_free : reached.size() != edge->TrajectoryPoints.size() || is_free != kino_rrt_star::arePositionsCollisionFree(parent.get(), reached, distance_at, 1.0, optimistic);
-        stopped += reached.empty();
     }
     char buf[240];
-    std::snprintf(buf, sizeof(buf), "edge checked before it is built, 2000 edges: %d accepted, %d rejected, %d of them stopped early, %d decisions differ, largest position difference %g m", accepted, rejected, stopped, different, worst);
-    report("K12", worst == 0.0 && different == 0 && accepted > 100 && rejected > 100 && stopped > 100, buf);
+    std::snprintf(buf, sizeof(buf), "edge checked before it is built, 2000 edges: %d accepted, %d rejected, %d decisions differ, largest end difference %g m", accepted, rejected, different, worst);
+    report("K12", worst == 0.0 && different == 0 && accepted > 100 && rejected > 100, buf);
 }
 
 void caseK11(const ka::Limits& limits) {

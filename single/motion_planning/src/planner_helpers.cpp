@@ -72,18 +72,6 @@ bool isTrajectoryCollisionFree(const voxblox::EsdfServer& server, const kino_rrt
            kino_rrt_star::areStatesCollisionFree(trajectory, distance_at, uav_radius, optimistic_edges);
 }
 
-bool isEdgeCollisionFree(const voxblox::EsdfServer& server, const kino_rrt_star::Trajectory* parent, const std::vector<Eigen::Vector3d>& positions,
-                         double uav_radius, bool optimistic_edges) {
-    const kino_rrt_star::DistanceFn distance_at = distanceIn(server);
-    double end_distance = 0.0;
-    return distance_at(positions.back(), &end_distance) &&
-           kino_rrt_star::arePositionsCollisionFree(parent, positions, distance_at, uav_radius, optimistic_edges);
-}
-
-kino_rrt_star::StopFn stopsEdge(const voxblox::EsdfServer& server, const kino_rrt_star::Trajectory* parent, double uav_radius, bool optimistic_edges) {
-    return kino_rrt_star::stopsEdge(parent, distanceIn(server), uav_radius, optimistic_edges);
-}
-
 double distance(const std::unique_ptr<mrs_msgs::Reference>& waypoint, const geometry_msgs::Pose& pose) {
     return mrs_lib::geometry::dist(vec3_t(waypoint->position.x, waypoint->position.y, waypoint->position.z),
                                    vec3_t(pose.position.x, pose.position.y, pose.position.z));

@@ -54,7 +54,8 @@ class KAEP {
 
     double getMapDistance(const Eigen::Vector3d& position) const;
     bool isTrajectoryCollisionFree(kino_rrt_star::Trajectory* trajectory) const;
-    bool canBrake(kino_rrt_star::Trajectory* trajectory);
+    bool isEdgeCollisionFree(const kino_rrt_star::Trajectory* parent, const Eigen::Vector3d& accel, Eigen::Vector3d& end);
+    bool canBrake(const kino_rrt_star::Trajectory* trajectory);
     double knownRoom(const Eigen::Vector3d& position) const;
     void resetTimeline();
     void publishStatus(const std::string& mode);
@@ -62,13 +63,15 @@ class KAEP {
     void GetTransformation();
 
     void planStep();
+    std::vector<kino_rrt_star::Trajectory*> expandTreeTrajectory(kino_rrt_star::Trajectory* root_ptr, int accel_iterations);
     void localPlanner();
     void globalPlanner(const std::vector<Eigen::Vector3d>& GlobalFrontiers, kino_rrt_star::Trajectory*& best_global_trajectory);
 
     void getGlobalFrontiers(std::vector<Eigen::Vector3d>& GlobalFrontiers);
-    bool nearGlobalGoal(const kino_rrt_star::Trajectory* trajectory);
+    bool getGlobalGoal(const kino_rrt_star::Trajectory* trajectory);
     void getBestGlobalTrajectory(const std::vector<kino_rrt_star::Trajectory*>& global_goals, kino_rrt_star::Trajectory*& best_global_trajectory);
 
+    void cacheHighGainNodes();
     void cacheNode(kino_rrt_star::Trajectory* trajectory);
     double distance(const std::unique_ptr<mrs_msgs::Reference>& waypoint, const geometry_msgs::Pose& pose);
     void initialize(mrs_msgs::ReferenceStamped initial_reference);
