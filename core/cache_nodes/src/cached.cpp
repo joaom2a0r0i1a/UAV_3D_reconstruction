@@ -32,7 +32,7 @@ Cached::Cached(ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     param_loader.loadParam("camera/frame_id", camera_frame_id);
 
     ros::SubscribeOptions tree_node_ops = ros::SubscribeOptions::create<cache_nodes::Node>(
-        "tree_node_in", 500, boost::bind(&Cached::callbackGain, this, _1), ros::VoidConstPtr(), &fast_queue_);
+        "tree_node_in", 10, boost::bind(&Cached::callbackGain, this, _1), ros::VoidConstPtr(), &fast_queue_);
     sub_gain = nh_private_.subscribe(tree_node_ops);
     sub_uav_state_sim = nh_private_.subscribe("uav_state_in", 10, &Cached::callbackUavState, this);
 
