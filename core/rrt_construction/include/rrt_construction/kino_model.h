@@ -22,7 +22,7 @@ struct KinoModel {
 
     std::string name;
     /// The sent reference is shifted by KinoMirror until the UAV flies the planned one.
-    bool mirrored;
+    bool shifts_reference;
 
     void (*translate)(Node& state, Eigen::Vector3d& accel, const KinoLimits& limits, const Eigen::Vector3d& start_velocity);
     void (*rotate)(Node& state, double target_heading, const KinoLimits& limits, double time_left);

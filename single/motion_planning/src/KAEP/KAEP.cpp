@@ -6,9 +6,9 @@
 namespace {
 
 constexpr int kMaxRootRejects = 3000;
-constexpr int kBoxedInRejects = 300;
+constexpr int kDeadEndRejects = 300;
 constexpr int kTriesPerEdge = 100;
-constexpr int kBoxedInTriesPerEdge = 10;
+constexpr int kDeadEndTriesPerEdge = 10;
 
 }
 
@@ -77,7 +77,7 @@ KAEP::KAEP(const ros::NodeHandle& nh, const ros::NodeHandle& nh_private)
     param_loader.loadParam("uav_parameters/max_jerk", max_jerk);
     param_loader.loadParam("uav_parameters/max_snap", max_snap);
     KinoRRTStar.setModel(kino_model, max_accel, max_jerk, max_snap);
-    if (KinoRRTStar.model().mirrored) {
+    if (KinoRRTStar.model().shifts_reference) {
         corrector_ = std::make_unique<kino_reference::Corrector>(nh_private_, KinoLimits{max_horizontal_velocity, max_vertical_velocity, max_heading_velocity, max_heading_accel, max_accel, max_jerk, max_snap}, ns + "/" + frame_id, "KAEP");
     }
     param_loader.loadParam("path/optimistic_iterations", optimistic_iterations_, 5);
@@ -341,7 +341,7 @@ std::vector<kino_rrt_star::Trajectory*> KAEP::expandTreeTrajectory(kino_rrt_star
 
     std::vector<kino_rrt_star::Trajectory*> added;
     int accel_tries = 0;
-    const int max_tries = accel_iterations * (nearest_trajectory->rejects_in_a_row < kBoxedInRejects ? kTriesPerEdge : kBoxedInTriesPerEdge);
+    const int max_tries = accel_iterations * (nearest_trajectory->rejects_in_a_row < kDeadEndRejects ? kTriesPerEdge : kDeadEndTriesPerEdge);
     while ((int)added.size() < accel_iterations && accel_tries < max_tries) {
         accel_tries++;
         Eigen::Vector3d accel;

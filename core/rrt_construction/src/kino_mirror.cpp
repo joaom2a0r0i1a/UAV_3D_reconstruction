@@ -147,7 +147,7 @@ Eigen::Vector3d withinTube(const Eigen::Vector3d& point, const kino_rrt_star::Ti
 
 }
 
-KinoMirror::KinoMirror(const KinoAirframe& horizontal, const KinoAirframe& vertical, const KinoHeading& heading, const KinoLimits& limits) : heading_(heading) {
+KinoMirror::KinoMirror(const KinoAirframe& horizontal, const KinoAirframe& vertical, const KinoHeadingResponse& heading, const KinoLimits& limits) : heading_(heading) {
     max_velocity_ << limits.max_horizontal_velocity, limits.max_horizontal_velocity, limits.max_vertical_velocity, limits.max_heading_velocity;
     max_acceleration_ << Eigen::Array3d::Constant(limits.max_acceleration), limits.max_heading_acceleration;
     max_jerk_ << Eigen::Array3d::Constant(limits.max_jerk), kHeadingJerk;

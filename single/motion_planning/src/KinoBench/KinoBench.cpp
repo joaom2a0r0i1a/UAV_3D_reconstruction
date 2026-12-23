@@ -178,7 +178,7 @@ bool KinoBench::setSpeed(size_t speed) {
         return false;
     }
     lib_.setModel(kino_model_, next.limits.max_acceleration, next.limits.max_jerk, next.limits.max_snap);
-    if (lib_.model().mirrored) {
+    if (lib_.model().shifts_reference) {
         corrector_ = std::make_unique<kino_reference::Corrector>(nh_private_, next.limits, ns_ + "/" + frame_id_, "KinoBench");
     }
     speeds_flown_ = speed + 1;

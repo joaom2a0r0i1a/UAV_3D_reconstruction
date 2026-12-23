@@ -16,7 +16,7 @@ struct KinoAirframe {
 };
 
 /// Flown against commanded heading, fitted on recorded flights.
-struct KinoHeading {
+struct KinoHeadingResponse {
     double acceleration_gain;
     double velocity_gain;
     double position_gain;
@@ -38,7 +38,7 @@ class KinoMirror {
         double commanded_at = 0.0;
     };
 
-    KinoMirror(const KinoAirframe& horizontal, const KinoAirframe& vertical, const KinoHeading& heading, const KinoLimits& limits);
+    KinoMirror(const KinoAirframe& horizontal, const KinoAirframe& vertical, const KinoHeadingResponse& heading, const KinoLimits& limits);
 
     void reset();
     /// room: free metres around each planned point; the shifted reference stays in that tube around the planned path.
@@ -69,7 +69,7 @@ class KinoMirror {
     void step(State& state, const TimedReference& reference, double t) const;
 
     Loop loops_[3];
-    KinoHeading heading_;
+    KinoHeadingResponse heading_;
     Eigen::Array4d max_velocity_;
     Eigen::Array4d max_acceleration_;
     Eigen::Array4d max_jerk_;

@@ -20,7 +20,7 @@ std::unique_ptr<KinoMirror> loadMirror(const ros::NodeHandle& nh, const KinoLimi
     const std::vector<double> h = values("horizontal");
     const std::vector<double> v = values("vertical");
     const std::vector<double> y = values("heading");
-    return std::make_unique<KinoMirror>(KinoAirframe{h.at(0), h.at(1), h.at(2), h.at(3)}, KinoAirframe{v.at(0), v.at(1), v.at(2), v.at(3)}, KinoHeading{y.at(0), y.at(1), y.at(2), y.at(3), y.at(4)}, limits);
+    return std::make_unique<KinoMirror>(KinoAirframe{h.at(0), h.at(1), h.at(2), h.at(3)}, KinoAirframe{v.at(0), v.at(1), v.at(2), v.at(3)}, KinoHeadingResponse{y.at(0), y.at(1), y.at(2), y.at(3), y.at(4)}, limits);
 }
 
 }
